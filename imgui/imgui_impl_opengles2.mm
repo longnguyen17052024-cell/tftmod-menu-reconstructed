@@ -1,4 +1,6 @@
 #import "imgui_impl_opengles2.h"
+#import <OpenGLES/ES2/gl.h>
+#import <OpenGLES/ES2/glext.h>
 
 // OpenGL ES 2.0 types and functions are available via <OpenGLES/ES2/gl.h>
 // and <OpenGLES/ES2/glext.h> on iOS
