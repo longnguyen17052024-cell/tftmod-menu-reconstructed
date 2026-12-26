@@ -40,8 +40,8 @@ jobs:
             -fuse-ld=lld \
             -Wl,-undefined,dynamic_lookup \
             -lobjc \
-            -framework UIKit \
             -framework Foundation \
+            -framework UIKit \
             -framework QuartzCore \
             -o tftmod.dylib \
             TFTModUI_reconstructed.mm \

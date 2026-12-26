@@ -100,7 +100,7 @@
     if ((self = [super init])) {
         _log = [NSMutableArray array];
         _customComp = [NSMutableDictionary dictionary];
-        _skinRows = @[];
+        _skinRows = [NSArray array];
         _skinChosen = @"";
     }
     return self;
