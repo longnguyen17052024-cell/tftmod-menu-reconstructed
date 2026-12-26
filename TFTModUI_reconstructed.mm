@@ -29,6 +29,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import "imgui_impl_ios.h"
 #import "imgui_impl_opengles2.h"
+#import "menu.h"
 // #import <WebKit/WebKit.h> // REMOVED: media feature removed
 
 #pragma mark - Passthrough views (names seen in binary)
@@ -142,14 +143,19 @@
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(bounds.size.width, bounds.size.height);
     io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+    io.IniFilename = nullptr;
+
+    // weave-style menu fonts/style
+    weave_menu::initialize();
 
     // Initialize ImGui iOS platform backend
     ImGui_ImplIOS_Init(self.window);
 
     // Initialize ImGui OpenGL ES 2.0 renderer backend
-    // Note: This requires an active OpenGL ES context, which should be available
-    // after the game's main renderer has been initialized.
     ImGui_ImplOpenGLES2_Init();
+
+    // register weave pages (TFTMod settings)
+    weave_menu::register_pages();
 
     [self setStatus:@"San sang - Mode: Assist" ok:YES];
 }
@@ -699,39 +705,13 @@
 - (void)renderImGui {
     // Start new ImGui frame
     ImGui_ImplIOS_NewFrame();
-    
-    // Build ImGui menu window (without NoMove flag so it can be dragged on iPhone)
-    ImGui::SetNextWindowSize(ImVec2(400, 550), ImGuiCond_FirstUseEver);
-    ImGui::Begin("TFTMod Menu", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize);
-    
-    // Assist settings (moved from Settings tab)
-    ImGui::Separator();
-    ImGui::Text("Assist Settings (from Settings)");
-    static bool ckItems = false, ckSell = false, ckBoard = false, ckLoot = false;
-    ckItems  = _assistItemsSwitch.on;  ckSell  = _assistSellSwitch.on;
-    ckBoard  = _assistBoardSwitch.on;  ckLoot  = _assistLootSwitch.on;
-    if (ImGui::Checkbox("Assist Items", &ckItems))  { _assistItemsSwitch.on = ckItems;  [self onAssistSwitchChanged:_assistItemsSwitch]; }
-    if (ImGui::Checkbox("Assist Sell",  &ckSell))   { _assistSellSwitch.on = ckSell;   [self onAssistSwitchChanged:_assistSellSwitch]; }
-    if (ImGui::Checkbox("Assist Board", &ckBoard))  { _assistBoardSwitch.on = ckBoard; [self onAssistSwitchChanged:_assistBoardSwitch]; }
-    if (ImGui::Checkbox("Assist Loot",  &ckLoot))   { _assistLootSwitch.on = ckLoot;   [self onAssistSwitchChanged:_assistLootSwitch]; }
-    
-    // Manual options
-    ImGui::Separator();
-    ImGui::Text("Manual Settings");
-    if (ImGui::Button("Pick")) [self onManualPick];
-    ImGui::SameLine();
-    if (ImGui::Button("Hunt")) [self onManualHunt];
-    ImGui::SameLine();
-    if (ImGui::Button("Sell")) [self onManualSellJunk];
-    ImGui::SameLine();
-    if (ImGui::Button("Stop")) [self onManualStop];
-    
-    ImGui::End();
-    
+
+    // weave-style menu (ported from Ch1nChun/ImGuiMenu-s "weave")
+    weave_menu::render();
+
     // Render ImGui draw data using OpenGL ES 2.0 renderer
     ImGui_ImplOpenGLES2_RenderDrawLists(ImGui::GetDrawData());
 }
-
 - (void)addLog:(NSString *)line color:(UIColor *)color {
     if (!line) return;
     [self.log addObject:line];
