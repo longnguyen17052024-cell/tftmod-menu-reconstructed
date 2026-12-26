@@ -36,10 +36,12 @@ jobs:
             -dynamiclib \
             -fobjc-arc \
             -fblocks \
+            -fno-stack-protector \
             -install_name "@executable_path/Frameworks/tftmod.dylib" \
             -fuse-ld=lld \
             -Wl,-undefined,dynamic_lookup \
             -lobjc \
+            -lSystem \
             -framework Foundation \
             -framework UIKit \
             -framework QuartzCore \
