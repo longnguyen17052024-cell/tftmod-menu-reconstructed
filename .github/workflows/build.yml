@@ -36,11 +36,13 @@ jobs:
             -dynamiclib \
             -fobjc-arc \
             -fblocks \
+            -install_name "@executable_path/Frameworks/tftmod.dylib" \
+            -fuse-ld=lld \
+            -Wl,-undefined,dynamic_lookup \
+            -lobjc \
             -framework UIKit \
             -framework Foundation \
             -framework QuartzCore \
-            -install_name "@executable_path/Frameworks/tftmod.dylib" \
-            -fuse-ld=lld \
             -o tftmod.dylib \
             TFTModUI_reconstructed.mm \
             TFTModOverlayController_reconstructed.mm
