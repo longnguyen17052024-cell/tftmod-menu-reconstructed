@@ -707,16 +707,16 @@
     // Assist settings (moved from Settings tab)
     ImGui::Separator();
     ImGui::Text("Assist Settings (from Settings)");
-    if (ImGui::Checkbox("Assist Items", _assistItemsSwitch.on)) {
+    if (ImGui::Checkbox("Assist Items", &_assistItemsSwitch.on)) {
         [self onAssistSwitchChanged:_assistItemsSwitch];
     }
-    if (ImGui::Checkbox("Assist Sell", _assistSellSwitch.on)) {
+    if (ImGui::Checkbox("Assist Sell", &_assistSellSwitch.on)) {
         [self onAssistSwitchChanged:_assistSellSwitch];
     }
-    if (ImGui::Checkbox("Assist Board", _assistBoardSwitch.on)) {
+    if (ImGui::Checkbox("Assist Board", &_assistBoardSwitch.on)) {
         [self onAssistSwitchChanged:_assistBoardSwitch];
     }
-    if (ImGui::Checkbox("Assist Loot", _assistLootSwitch.on)) {
+    if (ImGui::Checkbox("Assist Loot", &_assistLootSwitch.on)) {
         [self onAssistSwitchChanged:_assistLootSwitch];
     }
     

@@ -2,42 +2,30 @@
 #include "imgui.h"
 #include "imgui_impl_ios.h"
 
+@interface TFTModOverlayController_reconstructed : NSObject
+@property (nonatomic, strong) UIWindow *window;
++ (void)installOnWindow:(UIWindow *)w;
+@end
+
 @implementation TFTModOverlayController_reconstructed
 
-+ (void)load {
-    // Register as a hook target
-    [self registerAsHookTarget];
++ (void)installOnWindow:(UIWindow *)w {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        self.window = w;
+        // Initialize ImGui on the main thread
+        [self initImGui];
+    });
 }
 
-- (void)hookedApplicationDidFinishLaunching:(NSNotification *)notification {
-    // Initialize ImGui
++ (void)initImGui {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.FontGlobalScale = 1.5f; // Adjust scale for iPhone screen
 
     // Setup platform and renderer backends
-    ImGui_ImplIOS_Init(self.window);
-    ImGui_ImplIOS_Init();
-}
-
-- (void)hookedApplicationWillResignActive:(NSNotification *)notification {
-    ImGui_ImplIOS_Shutdown();
-    ImGui::DestroyContext();
-}
-
-- (void)drawMenu {
-    ImGui::Begin("TFTMod Menu", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize);
-
-    // Menu items here
-    if (ImGui::Button("Assist Mode")) {
-        // Handle assist mode
-    }
-    if (ImGui::Button("Manual Mode")) {
-        // Handle manual mode
-    }
-
-    ImGui::End();
+    // Window is available via the installOnWindow: class method
 }
 
 @end
