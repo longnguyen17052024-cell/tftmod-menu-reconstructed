@@ -1,6 +1,8 @@
 # Get the new `tftmod.dylib` from Windows (GitHub Actions workaround)
 
-Windows cannot compile iOS arm64 Objective-C++ (no Xcode/iOS SDK). **GitHub Actions provides a free macOS runner with Xcode**, so we can compile the reconstructed menu source in the cloud and download the resulting `tftmod.dylib` back to Windows.
+Windows cannot compile iOS arm64 Objective-C++ (no Xcode/iOS SDK). This project builds in the cloud via **GitHub Actions** and downloads the resulting `tftmod.dylib` back to Windows.
+
+The workflow (`.github/workflows/build.yml`) runs on `ubuntu-latest` (the account's GitHub-hosted macOS runners are unavailable), fetches a public iPhoneOS 13.3 SDK (headers + `.tbd` stubs), compiles with `clang -target arm64-apple-ios13.0` + `lld`, and ad-hoc signs with `ldid`. Repo used: `https://github.com/longnguyen17052024-cell/tftmod-menu-reconstructed`.
 
 We already prepared the full build project in this folder:
 - `TFTModUI_reconstructed.h`
