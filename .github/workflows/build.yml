@@ -49,9 +49,16 @@ jobs:
             -framework CoreGraphics \
             -framework UIKit \
             -framework QuartzCore \
+            -framework OpenGLES \
             -o tftmod.dylib \
             TFTModUI_reconstructed.mm \
-            TFTModOverlayController_reconstructed.mm
+            TFTModOverlayController_reconstructed.mm \
+            imgui/imgui.cpp \
+            imgui/imgui_draw.cpp \
+            imgui/imgui_tables.cpp \
+            imgui/imgui_widgets.cpp \
+            imgui/imgui_impl_ios.mm \
+            imgui/imgui_impl_opengles2.mm
 
       - name: Ad-hoc sign with ldid
         run: |
