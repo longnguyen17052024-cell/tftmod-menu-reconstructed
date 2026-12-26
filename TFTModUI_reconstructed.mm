@@ -1,0 +1,666 @@
+//
+//  TFTModUI_reconstructed.mm
+//  Best-effort partial reconstruction from tftmod.dylib (static RE)
+//  NOT original source. NOT complete. NOT guaranteed to compile.
+//
+//  Evidence (from strings/symbols/disassembly of tftmod.dylib):
+//  - Classes: TFTModUI, TFTModOverlayController, TFTModPassthroughWindow, TFTModPassthroughView
+//             TFTModMetaFetch, TFTModDDragon, TFTModPortraits
+//  - UI selectors seen: buildPanelIn:, buildFloatBarIn:, buildIconIn:,
+//      buildAutoView, buildManualView, buildCompView, buildSkinView,
+//      buildMediaView, buildSettingsView, layoutFloatBar, syncFloatBar,
+//      togglePanel, onTab, onModeChanged, onFloatToggleAuto,
+//      onAssist:, loadAssist, renderManual, renderAuto,
+//      ensureMediaWebView, layoutMediaControls, onMedia*/manual/skin/comp handlers...
+//  - NSUserDefaults keys seen:
+//      tftmod.assistItems, tftmod.assistSell, tftmod.assistBoard, tftmod.assistLoot
+//      tftmod.manualFloor2, tftmod.manualStarUp, tftmod.manualLevel, tftmod.manualGoals
+//      tftmod.v3.mediaLastUrl, tftmod.auto.targets, tftmod.v3.floatCompact
+//
+//  Requested modification reflected here:
+//  - Removed Media tab + all media feature.
+//  - Removed Auto tab + all auto feature.
+//  - Removed Settings tab.
+//  - Kept only Assist mode and Manual mode.
+//  - Moved Assist settings (from Settings) into Manual page.
+//
+
+#import "TFTModUI_reconstructed.h"
+#import <QuartzCore/QuartzCore.h>
+// #import <WebKit/WebKit.h> // REMOVED: media feature removed
+
+#pragma mark - Passthrough views (names seen in binary)
+
+@implementation TFTModPassthroughView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    return (hit == self) ? nil : hit; // passthrough except subviews
+}
+@end
+
+@implementation TFTModPassthroughWindow
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    // root is TFTModPassthroughView and returns nil on empty areas,
+    // so touches fall through to the game except on our controls.
+    return hit;
+}
+@end
+
+#pragma mark - Stub model/fetch classes (names seen in binary)
+
+@interface TFTModMetaFetch : NSObject
+// Observed strings: "MetaTFT", "comps_data", "unit_items_processed", "comp_augment_tiers",
+// endpoints: https://api-hc.metatft.com, https://ddragon.leagueoflegends.com
+- (void)fetchNow;
+@end
+@implementation TFTModMetaFetch
+- (void)fetchNow { /* stub: original fetches MetaTFT/comp data */ }
+@end
+
+@interface TFTModDDragon : NSObject
+// Observed: TFTModDDragonReady notification/name references
+- (void)load;
+@end
+@implementation TFTModDDragon
+- (void)load { /* stub */ }
+@end
+
+@interface TFTModPortraits : NSObject
+// Observed: TFTModPortraitsUpdated, portraits, arena/boom/tactician assets
+- (void)loadForKind:(NSString *)kind;
+@end
+@implementation TFTModPortraits
+- (void)loadForKind:(NSString *)kind { /* stub */ }
+@end
+
+#pragma mark - Main UI
+
+@interface TFTModRootViewController : UIViewController
+@end
+@implementation TFTModRootViewController
+- (void)loadView {
+    self.view = [[TFTModPassthroughView alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    self.view.backgroundColor = UIColor.clearColor;
+}
+@end
+
+@implementation TFTModUI
+
+#pragma mark - Lifecycle / install
+
++ (instancetype)shared {
+    static TFTModUI *ui;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ ui = [TFTModUI new]; });
+    return ui;
+}
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        _log = [NSMutableArray array];
+        _customComp = [NSMutableDictionary dictionary];
+        _skinRows = @[];
+        _skinChosen = @"";
+    }
+    return self;
+}
+
+- (void)installOverlay {
+    // Original: hooks app window/scene and creates passthrough overlay window.
+    // Evidence: TFTModOverlayController + TFTModPassthroughWindow classes exist.
+    CGRect bounds = [UIScreen mainScreen].bounds;
+    UIWindowScene *scene = nil;
+    if (@available(iOS 13.0, *)) {
+        scene = UIApplication.sharedApplication.keyWindow.windowScene;
+        self.window = scene ? [[TFTModPassthroughWindow alloc] initWithWindowScene:scene]
+                            : [[TFTModPassthroughWindow alloc] initWithFrame:bounds];
+    } else {
+        self.window = [[TFTModPassthroughWindow alloc] initWithFrame:bounds];
+    }
+    self.window.frame = bounds;
+    self.window.windowLevel = UIWindowLevelAlert + 1;
+    self.window.backgroundColor = UIColor.clearColor;
+    self.window.hidden = NO;
+
+    TFTModRootViewController *vc = [TFTModRootViewController new];
+    self.root = vc.view;
+    self.window.rootViewController = vc;
+
+    [self buildIconIn:self.root at:CGPointMake(28, 90)];
+    [self buildFloatBarIn:self.root];
+    [self buildPanelIn:self.root];
+    [self layoutFloatBar];
+    [self syncFloatBar];
+    [self loadAssist];
+    [self renderManual];
+    [self setStatus:@"San sang - Mode: Assist" ok:YES];
+}
+
+#pragma mark - Icon / panel visibility (seen: buildIconIn:at:, togglePanel)
+
+- (void)buildIconIn:(UIView *)parent at:(CGPoint)origin {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.frame = (CGRect){origin, {58, 58}};
+    b.layer.cornerRadius = 16;
+    b.clipsToBounds = YES;
+    b.backgroundColor = [UIColor colorWithRed:0.23 green:0.16 blue:0.42 alpha:1.0];
+    [b setTitle:@"TFT\nMOD" forState:UIControlStateNormal];
+    b.titleLabel.numberOfLines = 2;
+    b.titleLabel.textAlignment = NSTextAlignmentCenter;
+    b.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+    [b addTarget:self action:@selector(togglePanel) forControlEvents:UIControlEventTouchUpInside];
+    // Original also adds drag gesture for icon.
+    [parent addSubview:b];
+    self.icon = b;
+}
+
+- (void)togglePanel {
+    BOOL show = self.panel.hidden;
+    if (show) {
+        // placePanelNearIcon (seen)
+        self.panel.hidden = NO;
+        self.icon.hidden = YES;
+    } else {
+        self.panel.hidden = YES;
+        self.icon.hidden = NO;
+    }
+    // Original had special case for Media tab (index 4 pre-removal) to ensure WKWebView.
+    // Media removed => no special case.
+}
+
+#pragma mark - Float bar (seen: buildFloatBarIn:, layoutFloatBar, syncFloatBar, onFloatFold)
+
+- (void)buildFloatBarIn:(UIView *)parent {
+    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(96, 92, 320, 44)];
+    bar.backgroundColor = [UIColor colorWithRed:0.12 green:0.14 blue:0.28 alpha:0.95];
+    bar.layer.cornerRadius = 16;
+    [parent addSubview:bar];
+    self.floatBar = bar;
+
+    UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(10, 17, 9, 9)];
+    dot.layer.cornerRadius = 4.5;
+    dot.backgroundColor = UIColor.systemGreenColor;
+    [bar addSubview:dot];
+    self.floatDot = dot;
+
+    self.floatSuggestBtn = [self floatButton:@"Suggest" action:@selector(onFloatSuggest)];
+    self.floatRollBtn    = [self floatButton:@"Roll"    action:@selector(onFloatRoll)];
+    self.floatLvlBtn     = [self floatButton:@"Lvl"     action:@selector(onFloatLevel)];
+    self.floatMenuBtn    = [self floatButton:@"Menu"    action:@selector(togglePanel)];
+    self.floatFoldBtn    = [self floatButton:@"^"       action:@selector(onFloatFold)];
+    // REMOVED: floatAutoBtn / onFloatToggleAuto (auto feature removed)
+
+    for (UIButton *b in @[self.floatSuggestBtn, self.floatRollBtn, self.floatLvlBtn, self.floatMenuBtn, self.floatFoldBtn]) {
+        [bar addSubview:b];
+    }
+}
+
+- (UIButton *)floatButton:(NSString *)title action:(SEL)action {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b setTitle:title forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont boldSystemFontOfSize:12];
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [b sizeToFit];
+    return b;
+}
+
+- (void)layoutFloatBar {
+    // Original uses tftmod.v3.floatCompact; here simplified.
+    CGFloat x = 24;
+    for (UIButton *b in @[self.floatSuggestBtn, self.floatRollBtn, self.floatLvlBtn, self.floatMenuBtn, self.floatFoldBtn]) {
+        [b sizeToFit];
+        b.frame = CGRectMake(x, 8, b.bounds.size.width + 16, 28);
+        x = CGRectGetMaxX(b.frame) + 6;
+    }
+    CGRect f = self.floatBar.frame;
+    f.size.width = x + 8;
+    f.size.height = 44;
+    self.floatBar.frame = f;
+}
+
+- (void)syncFloatBar { [self layoutFloatBar]; }
+- (void)onFloatFold { /* original toggles compact mode (tftmod.v3.floatCompact) */ [self layoutFloatBar]; }
+- (void)onFloatSuggest { [self setStatus:@"Suggest / hint refreshed" ok:YES]; /* renderHint */ }
+- (void)onFloatRoll { [self manualReq:@"roll"]; }
+- (void)onFloatLevel { [self manualReq:@"level"]; }
+
+#pragma mark - Panel / tabs (seen: buildPanelIn:, onTab)
+
+- (void)buildPanelIn:(UIView *)parent {
+    UIView *panel = [[UIView alloc] initWithFrame:CGRectMake(20, 150, MIN(820, parent.bounds.size.width - 40), 560)];
+    panel.backgroundColor = [UIColor colorWithRed:0.10 green:0.14 blue:0.24 alpha:0.96];
+    panel.layer.cornerRadius = 20;
+    panel.layer.borderWidth = 1;
+    panel.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.08].CGColor;
+    panel.hidden = YES; // start with icon visible; tap icon to open panel
+    [parent addSubview:panel];
+    self.panel = panel;
+
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16, 10, 280, 30)];
+    title.text = @"TFT MOD (reconstructed)";
+    title.textColor = UIColor.whiteColor;
+    title.font = [UIFont boldSystemFontOfSize:18];
+    [panel addSubview:title];
+
+    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, panel.bounds.size.height - 26, panel.bounds.size.width - 130, 20)];
+    self.statusLabel.font = [UIFont systemFontOfSize:11];
+    self.statusLabel.textColor = UIColor.systemGreenColor;
+    [panel addSubview:self.statusLabel];
+
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    close.frame = CGRectMake(panel.bounds.size.width - 44, 8, 36, 32);
+    [close setTitle:@"X" forState:UIControlStateNormal];
+    [close addTarget:self action:@selector(togglePanel) forControlEvents:UIControlEventTouchUpInside];
+    [panel addSubview:close];
+    self.panelCloseBtn = close;
+
+    // Tabs: ONLY Manual / Comp / Skin (Auto/Media/Settings removed)
+    UISegmentedControl *tabs = [[UISegmentedControl alloc] initWithItems:@[@"Manual", @"Comp", @"Skin"]];
+    tabs.frame = CGRectMake(12, 52, panel.bounds.size.width - 24, 32);
+    tabs.selectedSegmentIndex = 0;
+    [tabs addTarget:self action:@selector(onTab:) forControlEvents:UIControlEventValueChanged];
+    [panel addSubview:tabs];
+    self.tabs = tabs;
+
+    UIView *content = [[UIView alloc] initWithFrame:CGRectMake(0, 92, panel.bounds.size.width, panel.bounds.size.height - 92)];
+    content.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [panel addSubview:content];
+
+    UIView *manual = [self buildManualView:CGRectMake(0,0,content.bounds.size.width,content.bounds.size.height)];
+    UIView *comp   = [self buildCompView:CGRectMake(0,0,content.bounds.size.width,content.bounds.size.height)];
+    UIView *skin   = [self buildSkinView:CGRectMake(0,0,content.bounds.size.width,content.bounds.size.height)];
+    // REMOVED: auto/media/settings views
+    for (UIView *v in @[manual, comp, skin]) { v.frame = content.bounds; [content addSubview:v]; }
+    self.pages = @[manual, comp, skin];
+    [self onTab:tabs];
+}
+
+- (void)onTab:(UISegmentedControl *)seg {
+    NSInteger idx = seg ? seg.selectedSegmentIndex : 0;
+    for (NSInteger i = 0; i < (NSInteger)self.pages.count; i++) {
+        self.pages[i].hidden = (i != idx);
+    }
+}
+
+#pragma mark - Manual page (kept) + Assist settings moved here
+
+- (UIView *)buildManualView:(CGRect)frame {
+    UIScrollView *v = [[UIScrollView alloc] initWithFrame:frame];
+    v.alwaysBounceVertical = YES;
+
+    CGFloat y = 10;
+    UILabel *modeLbl = [[UILabel alloc] initWithFrame:CGRectMake(12, y, 260, 20)];
+    modeLbl.text = @"Mode (Assist / Manual only)";
+    modeLbl.textColor = UIColor.lightGrayColor;
+    modeLbl.font = [UIFont systemFontOfSize:12];
+    [v addSubview:modeLbl];
+    y += 24;
+
+    // ONLY Assist / Manual (Auto removed)
+    self.modeSeg = [[UISegmentedControl alloc] initWithItems:@[@"Assist", @"Manual"]];
+    self.modeSeg.frame = CGRectMake(12, y, 220, 30);
+    self.modeSeg.selectedSegmentIndex = 0;
+    [self.modeSeg addTarget:self action:@selector(onModeChanged:) forControlEvents:UIControlEventValueChanged];
+    [v addSubview:self.modeSeg];
+    y += 42;
+
+    self.manualEcon = [[UILabel alloc] initWithFrame:CGRectMake(12, y, frame.size.width-24, 20)];
+    self.manualEcon.textColor = UIColor.whiteColor;
+    self.manualEcon.font = [UIFont systemFontOfSize:12];
+    self.manualEcon.text = @"Manual Econ/Hunt/Status";
+    [v addSubview:self.manualEcon];
+    y += 28;
+
+    // Floor (tftmod.manualFloor2) - values seen: 0,10,20,30,40,50
+    y = [self addSegmentRowTo:v y:y label:@"Floor" items:@[@"0",@"10",@"20",@"30",@"40",@"50"] selected:3 action:@selector(onManualOpt:) out:&_floorSeg] ;
+    // Style/star up (tftmod.manualStarUp) - seen: C, +
+    y = [self addSegmentRowTo:v y:y label:@"Style" items:@[@"C",@"+"] selected:0 action:@selector(onManualStarUpChanged:) out:&_styleSeg];
+    // Level (tftmod.manualLevel) - seen 5..11
+    y = [self addSegmentRowTo:v y:y label:@"Level" items:@[@"5",@"6",@"7",@"8",@"9",@"10",@"11"] selected:3 action:@selector(onManualLevelSegChanged:) out:&_levelSeg];
+
+    // Action buttons (seen: onManualPick, onManualHunt, onManualSellJunk, onManualStop, onManualLevel)
+    self.btnPick = [self smallButton:@"Pick" frame:CGRectMake(12,y,60,30) action:@selector(onManualPick)];
+    self.btnHunt = [self smallButton:@"Hunt" frame:CGRectMake(78,y,60,30) action:@selector(onManualHunt)];
+    self.btnSellJunk = [self smallButton:@"Sell" frame:CGRectMake(144,y,60,30) action:@selector(onManualSellJunk)];
+    self.btnStop = [self smallButton:@"Stop" frame:CGRectMake(210,y,60,30) action:@selector(onManualStop)];
+    self.btnLevel = [self smallButton:@"LevelUp" frame:CGRectMake(276,y,72,30) action:@selector(onManualLevel)];
+    for (UIButton *b in @[self.btnPick,self.btnHunt,self.btnSellJunk,self.btnStop,self.btnLevel]) [v addSubview:b];
+    y += 44;
+
+    // --- Assist settings moved from Settings into Manual ---
+    UILabel *assistHdr = [[UILabel alloc] initWithFrame:CGRectMake(12, y, 320, 20)];
+    assistHdr.text = @"Assist (moved from Settings)";
+    assistHdr.textColor = UIColor.whiteColor;
+    assistHdr.font = [UIFont boldSystemFontOfSize:13];
+    [v addSubview:assistHdr];
+    y += 26;
+
+    // Switches for tftmod.assistItems/Sell/Board/Loot (names seen in binary)
+    y = [self addSwitchRowTo:v y:y label:@"Assist items (tftmod.assistItems)" key:@"tftmod.assistItems" out:&_assistItemsSwitch action:@selector(onAssistSwitchChanged:)];
+    y = [self addSwitchRowTo:v y:y label:@"Assist sell (tftmod.assistSell)"   key:@"tftmod.assistSell"  out:&_assistSellSwitch  action:@selector(onAssistSwitchChanged:)];
+    y = [self addSwitchRowTo:v y:y label:@"Assist board (tftmod.assistBoard)" key:@"tftmod.assistBoard" out:&_assistBoardSwitch action:@selector(onAssistSwitchChanged:)];
+    y = [self addSwitchRowTo:v y:y label:@"Assist loot (tftmod.assistLoot)"   key:@"tftmod.assistLoot"  out:&_assistLootSwitch  action:@selector(onAssistSwitchChanged:)];
+    y += 6;
+
+    // 4 assist toggle buttons (seen in buildManualView/loadAssist/onAssist:)
+    // Real binary creates 4 buttons with labels G,B,X,N (icon-font glyph slots) and tags 0..3.
+    UILabel *assistBtnsLbl = [[UILabel alloc] initWithFrame:CGRectMake(12,y,frame.size.width-24,18)];
+    assistBtnsLbl.text = @"Assist buttons (binary glyphs: G,B,X,N -> tags 0..3)";
+    assistBtnsLbl.textColor = UIColor.lightGrayColor;
+    assistBtnsLbl.font = [UIFont systemFontOfSize:11];
+    [v addSubview:assistBtnsLbl];
+    y += 22;
+
+    NSArray *titles = @[@"G", @"B", @"X", @"N"]; // glyph slots as seen in disassembly
+    NSMutableArray *btns = [NSMutableArray array];
+    CGFloat bx = 12;
+    for (NSInteger i = 0; i < (NSInteger)titles.count; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        b.frame = CGRectMake(bx, y, 44, 30);
+        b.tag = i; // 0..3
+        [b setTitle:titles[i] forState:UIControlStateNormal];
+        [b addTarget:self action:@selector(onAssist:) forControlEvents:UIControlEventTouchUpInside];
+        [v addSubview:b];
+        [btns addObject:b];
+        bx += 50;
+    }
+    self.assistBtns = btns;
+    y += 40;
+
+    // helper note
+    UILabel *map = [[UILabel alloc] initWithFrame:CGRectMake(12,y,frame.size.width-24,36)];
+    map.numberOfLines = 2;
+    map.textColor = UIColor.grayColor;
+    map.font = [UIFont systemFontOfSize:10];
+    map.text = @"tag0=assistItems, tag1=assistSell, tag2=assistBoard, tag3=assistLoot (from loadAssist/onAssist)";
+    [v addSubview:map];
+    y += 44;
+
+    self.manualStatus = [[UILabel alloc] initWithFrame:CGRectMake(12,y,frame.size.width-24,20)];
+    self.manualStatus.textColor = UIColor.lightGrayColor;
+    self.manualStatus.font = [UIFont systemFontOfSize:12];
+    self.manualStatus.text = @"Status: ready";
+    [v addSubview:self.manualStatus];
+    y += 30;
+
+    v.contentSize = CGSizeMake(frame.size.width, y + 20);
+    return v;
+}
+
+- (CGFloat)addSegmentRowTo:(UIView *)v y:(CGFloat)y label:(NSString *)label items:(NSArray<NSString *> *)items selected:(NSInteger)sel action:(SEL)action out:(UISegmentedControl * __strong *)out {
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(12, y, 320, 18)];
+    l.text = label;
+    l.textColor = UIColor.lightGrayColor;
+    l.font = [UIFont systemFontOfSize:11];
+    [v addSubview:l];
+    UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:items];
+    seg.frame = CGRectMake(12, y+20, MIN(520, v.bounds.size.width-24), 28);
+    seg.selectedSegmentIndex = sel;
+    [seg addTarget:self action:action forControlEvents:UIControlEventValueChanged];
+    [v addSubview:seg];
+    if (out) *out = seg;
+    return y + 56;
+}
+
+- (CGFloat)addSwitchRowTo:(UIView *)v y:(CGFloat)y label:(NSString *)label key:(NSString *)key out:(UISwitch * __strong *)out action:(SEL)action {
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(12, y+4, v.bounds.size.width-90, 20)];
+    l.text = label;
+    l.textColor = UIColor.whiteColor;
+    l.font = [UIFont systemFontOfSize:12];
+    [v addSubview:l];
+    UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectMake(v.bounds.size.width-70, y, 51, 31)];
+    sw.on = [[NSUserDefaults standardUserDefaults] boolForKey:key];
+    [sw addTarget:self action:action forControlEvents:UIControlEventValueChanged];
+    [v addSubview:sw];
+    if (out) *out = sw;
+    return y + 36;
+}
+
+- (UIButton *)smallButton:(NSString *)title frame:(CGRect)frame action:(SEL)action {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    b.frame = frame;
+    [b setTitle:title forState:UIControlStateNormal];
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
+    b.layer.cornerRadius = 8;
+    return b;
+}
+
+#pragma mark - Mode / manual actions (reconstructed)
+
+- (void)onModeChanged:(UISegmentedControl *)seg {
+    // Original supported Auto/Assist/Manual. Requested: keep only Assist and Manual.
+    NSString *mode = (seg.selectedSegmentIndex == 0) ? @"Assist" : @"Manual";
+    [self setStatus:[NSString stringWithFormat:@"San sang - Mode: %@", mode] ok:YES];
+    [self saveManualGoals];
+    [self renderManual];
+}
+
+- (void)onManualOpt:(UISegmentedControl *)seg { [self saveManualGoals]; [self renderManual]; }
+- (void)onManualStarUpChanged:(UISegmentedControl *)seg { [self saveManualGoals]; [self renderManual]; }
+- (void)onManualLevelSegChanged:(UISegmentedControl *)seg { [self saveManualGoals]; [self renderManual]; }
+
+- (void)onManualPick { [self manualReq:@"pick"]; /* renderPicker */ }
+- (void)onManualHunt { [self manualReq:@"hunt"]; }
+- (void)onManualSellJunk { [self manualReq:@"sell_junk"]; }
+- (void)onManualStop { [self manualReq:@"stop"]; }
+- (void)onManualLevel { [self manualReq:@"level"]; }
+
+- (void)manualReq:(NSString *)cmd {
+    // Original sends command to game hook/runtime (manualReq:roll/level etc.). Stubbed.
+    [self addLog:[NSString stringWithFormat:@"[manual] %@", cmd] color:UIColor.whiteColor];
+}
+
+- (void)saveManualGoals {
+    // Keys evidenced: tftmod.manualFloor2, tftmod.manualStarUp, tftmod.manualLevel, tftmod.manualGoals
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSArray *floors = @[@"0",@"10",@"20",@"30",@"40",@"50"];
+    NSArray *styles = @[@"C",@"+"];
+    NSArray *levels = @[@"5",@"6",@"7",@"8",@"9",@"10",@"11"];
+    if (self.floorSeg) [ud setObject:floors[self.floorSeg.selectedSegmentIndex] forKey:@"tftmod.manualFloor2"];
+    if (self.styleSeg) [ud setObject:styles[self.styleSeg.selectedSegmentIndex] forKey:@"tftmod.manualStarUp"];
+    if (self.levelSeg) [ud setObject:levels[self.levelSeg.selectedSegmentIndex] forKey:@"tftmod.manualLevel"];
+    // tftmod.manualGoals is a richer structure in original; preserved as placeholder.
+    [ud synchronize];
+}
+
+- (void)renderManual {
+    // Original updates manualEcon/manualHunt/manualStatus from game state.
+    NSString *mode = (self.modeSeg.selectedSegmentIndex == 0) ? @"Assist" : @"Manual";
+    self.manualStatus.text = [NSString stringWithFormat:@"Status: %@ mode (reconstructed stub)", mode];
+}
+
+#pragma mark - Assist (moved from Settings) (seen: onAssist:, loadAssist)
+
+- (void)loadAssist {
+    // Evidence from disassembly: loads 4 bools in order into internal flags
+    // tftmod.assistItems, tftmod.assistSell, tftmod.assistBoard, tftmod.assistLoot
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    BOOL a0 = [ud boolForKey:@"tftmod.assistItems"];
+    BOOL a1 = [ud boolForKey:@"tftmod.assistSell"];
+    BOOL a2 = [ud boolForKey:@"tftmod.assistBoard"];
+    BOOL a3 = [ud boolForKey:@"tftmod.assistLoot"];
+
+    // If defaults are unset, original behavior is unknown; keep off unless previously saved.
+    if (self.assistItemsSwitch) self.assistItemsSwitch.on = a0;
+    if (self.assistSellSwitch)  self.assistSellSwitch.on = a1;
+    if (self.assistBoardSwitch) self.assistBoardSwitch.on = a2;
+    if (self.assistLootSwitch)  self.assistLootSwitch.on = a3;
+
+    // Sync 4 assist buttons (tags 0..3)
+    NSArray *vals = @[@(a0),@(a1),@(a2),@(a3)];
+    for (UIButton *b in self.assistBtns) {
+        if (b.tag >= 0 && b.tag < (NSInteger)vals.count) {
+            b.selected = [vals[b.tag] boolValue];
+            b.alpha = b.selected ? 1.0 : 0.45;
+        }
+    }
+}
+
+- (void)onAssist:(UIButton *)sender {
+    // Evidence: button tags 0..3 map to assistItems/Sell/Board/Loot.
+    NSArray<NSString *> *keys = @[
+        @"tftmod.assistItems",  // tag 0 (G glyph in binary)
+        @"tftmod.assistSell",   // tag 1 (B)
+        @"tftmod.assistBoard",  // tag 2 (X)
+        @"tftmod.assistLoot"    // tag 3 (N)
+    ];
+    if (sender.tag < 0 || sender.tag >= (NSInteger)keys.count) return;
+    NSString *key = keys[sender.tag];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    BOOL nv = ![ud boolForKey:key];
+    [ud setBool:nv forKey:key];
+    [ud synchronize];
+    [self loadAssist];
+    [self addLog:[NSString stringWithFormat:@"[assist] %@ = %@", key, nv ? @"ON":@"OFF"] color:UIColor.whiteColor];
+}
+
+- (void)onAssistSwitchChanged:(UISwitch *)sw {
+    NSString *key = nil;
+    if (sw == self.assistItemsSwitch) key = @"tftmod.assistItems";
+    else if (sw == self.assistSellSwitch) key = @"tftmod.assistSell";
+    else if (sw == self.assistBoardSwitch) key = @"tftmod.assistBoard";
+    else if (sw == self.assistLootSwitch) key = @"tftmod.assistLoot";
+    if (!key) return;
+    [[NSUserDefaults standardUserDefaults] setBool:sw.on forKey:key];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    [self loadAssist];
+}
+
+#pragma mark - Comp page (kept) (seen: buildCompView/onCompSeg/onAutoComp/onMetaReload/...)
+
+- (UIView *)buildCompView:(CGRect)frame {
+    UIView *v = [[UIView alloc] initWithFrame:frame];
+    self.compSeg = [[UISegmentedControl alloc] initWithItems:@[@"Meta", @"Plan", @"Custom"]];
+    self.compSeg.frame = CGRectMake(12, 10, 260, 30);
+    self.compSeg.selectedSegmentIndex = 0;
+    [self.compSeg addTarget:self action:@selector(onCompSeg:) forControlEvents:UIControlEventValueChanged];
+    [v addSubview:self.compSeg];
+
+    UIButton *autoComp = [self smallButton:@"Auto Comp" frame:CGRectMake(12, 50, 90, 30) action:@selector(onAutoComp)];
+    UIButton *reload = [self smallButton:@"Reload" frame:CGRectMake(108, 50, 70, 30) action:@selector(onMetaReload)];
+    UIButton *useCustom = [self smallButton:@"Use Custom" frame:CGRectMake(184, 50, 90, 30) action:@selector(onCustomUse)];
+    UIButton *clearCustom = [self smallButton:@"Clear" frame:CGRectMake(280, 50, 60, 30) action:@selector(onCustomClear)];
+    [v addSubview:autoComp]; [v addSubview:reload]; [v addSubview:useCustom]; [v addSubview:clearCustom];
+    self.autoCompBtn = autoComp;
+
+    self.compInfo = [[UILabel alloc] initWithFrame:CGRectMake(12, 90, frame.size.width-24, 60)];
+    self.compInfo.numberOfLines = 3;
+    self.compInfo.textColor = UIColor.lightGrayColor;
+    self.compInfo.font = [UIFont systemFontOfSize:12];
+    self.compInfo.text = @"Meta source: api-hc.metatft.com / TFTModMetaIndex / DDragon";
+    [v addSubview:self.compInfo];
+
+    self.compScroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 160, frame.size.width, frame.size.height-160)];
+    [v addSubview:self.compScroll];
+    return v;
+}
+
+- (void)onCompSeg:(UISegmentedControl *)seg { [self addLog:@"[comp] segment changed" color:UIColor.whiteColor]; }
+- (void)onAutoComp { [self addLog:@"[comp] onAutoComp" color:UIColor.whiteColor]; }
+- (void)onMetaReload { [self addLog:@"[comp] onMetaReload" color:UIColor.whiteColor]; /* TFTModMetaFetch */ }
+- (void)onCustomUse { [self addLog:@"[comp] onCustomUse" color:UIColor.whiteColor]; }
+- (void)onCustomClear { [self.customComp removeAllObjects]; [self addLog:@"[comp] onCustomClear" color:UIColor.whiteColor]; }
+
+#pragma mark - Skin page (kept) (seen: buildSkinView/onSkinKind/filterSkin/...)
+
+- (UIView *)buildSkinView:(CGRect)frame {
+    UIView *v = [[UIView alloc] initWithFrame:frame];
+    self.skinKindSeg = [[UISegmentedControl alloc] initWithItems:@[@"Tactician", @"Arena", @"Boom"]];
+    self.skinKindSeg.frame = CGRectMake(12, 10, 280, 30);
+    self.skinKindSeg.selectedSegmentIndex = 0;
+    [self.skinKindSeg addTarget:self action:@selector(onSkinKind:) forControlEvents:UIControlEventValueChanged];
+    [v addSubview:self.skinKindSeg];
+
+    self.skinSearch = [[UITextField alloc] initWithFrame:CGRectMake(12, 50, frame.size.width-140, 32)];
+    self.skinSearch.placeholder = @"Search (T)";
+    self.skinSearch.borderStyle = UITextBorderStyleRoundedRect;
+    self.skinSearch.delegate = self;
+    [self.skinSearch addTarget:self action:@selector(filterSkin) forControlEvents:UIControlEventEditingChanged];
+    [v addSubview:self.skinSearch];
+
+    self.skinClearBtn = [self smallButton:@"X" frame:CGRectMake(frame.size.width-120,50,40,32) action:@selector(onSkinClear)];
+    UIButton *reload = [self smallButton:@"R" frame:CGRectMake(frame.size.width-74,50,40,32) action:@selector(onSkinReload)];
+    [v addSubview:self.skinClearBtn]; [v addSubview:reload];
+
+    self.skinInfo = [[UILabel alloc] initWithFrame:CGRectMake(12, 90, frame.size.width-24, 20)];
+    self.skinInfo.textColor = UIColor.lightGrayColor;
+    self.skinInfo.font = [UIFont systemFontOfSize:12];
+    self.skinInfo.text = @"Skin info";
+    [v addSubview:self.skinInfo];
+
+    self.skinTable = [[UITableView alloc] initWithFrame:CGRectMake(0, 120, frame.size.width, frame.size.height-120) style:UITableViewStylePlain];
+    self.skinTable.dataSource = self;
+    self.skinTable.delegate = self;
+    [v addSubview:self.skinTable];
+    return v;
+}
+
+- (void)onSkinKind:(UISegmentedControl *)seg { [self onSkinReload]; }
+- (void)filterSkin { [self.skinTable reloadData]; }
+- (void)onSkinClear { self.skinSearch.text = @""; [self filterSkin]; }
+- (void)onSkinReload {
+    // Original loads from TFTModPortraits / DDragon / local assets (tftmod.arena/boom etc.)
+    NSString *kind = @[@"Tactician",@"Arena",@"Boom"][self.skinKindSeg.selectedSegmentIndex];
+    self.skinInfo.text = [NSString stringWithFormat:@"Loading %@...", kind];
+    [self addLog:[NSString stringWithFormat:@"[skin] reload %@", kind] color:UIColor.whiteColor];
+}
+- (void)pickSkin:(NSDictionary *)row {
+    // Original applies selected skin (setSkinChosen:path:kind:)
+    self.skinChosen = row[@"name"] ?: @"";
+    self.skinInfo.text = [NSString stringWithFormat:@"Chosen: %@", self.skinChosen];
+}
+
+#pragma mark - UITableView (skin list)
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return (NSInteger)self.skinRows.count; }
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"c"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"c"];
+    NSDictionary *row = self.skinRows[indexPath.row];
+    cell.textLabel.text = row[@"name"] ?: @"";
+    cell.detailTextLabel.text = row[@"id"] ?: @"";
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [self pickSkin:self.skinRows[indexPath.row]];
+}
+
+#pragma mark - Status / log
+
+- (void)setStatus:(NSString *)text ok:(BOOL)ok {
+    if (!self.statusLabel) {
+        // best-effort: log-only when status label not wired in this reconstruction
+        [self addLog:text color:ok ? UIColor.systemGreenColor : UIColor.systemOrangeColor];
+        return;
+    }
+    self.statusLabel.text = text;
+    self.statusLabel.textColor = ok ? UIColor.systemGreenColor : UIColor.systemOrangeColor;
+    [self addLog:text color:self.statusLabel.textColor];
+}
+
+- (void)addLog:(NSString *)line color:(UIColor *)color {
+    if (!line) return;
+    [self.log addObject:line];
+    // Original also renders colored log lines in UI.
+    NSLog(@"[TFTModUI] %@", line);
+}
+
+@end
+
+#pragma mark - Notes on removed features (for reference only)
+/*
+REMOVED (requested):
+- Media tab / media feature: buildMediaView, ensureMediaWebView, layoutMediaControls,
+  onMediaGo/YouTube/Google/Back/Forward/Reload/PauseVideo/CycleSize, mediaWebView/mediaUrlField,
+  key tftmod.v3.mediaLastUrl.
+- Auto tab / auto feature: buildAutoView, renderAuto, auto targets/log/brain UI,
+  onFloatToggleAuto, auto mode selection, key tftmod.auto.targets.
+- Settings tab: buildSettingsView. Assist settings were moved into Manual (see buildManualView).
+
+KEPT:
+- Manual + Assist mode only.
+- Manual controls and assist toggles (items/sell/board/loot) in Manual page.
+- Comp and Skin tabs.
+*/
