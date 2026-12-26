@@ -25,7 +25,7 @@ jobs:
         run: |
           llvm-objdump --macho --disassemble tftmod.dylib > disasm.txt
           echo "=== layoutFloatBar ==="
-          awk '/-\[TFTModUI layoutFloatBar\]:/,/^$/' disasm.txt | head -120
+          awk '/-\[TFTModUI layoutFloatBar\]:/,/^$/' disasm.txt | sed -n '100,230p'
           echo "=== lazy bind ==="
           llvm-objdump --macho --lazy-bind tftmod.dylib | grep -E '_la_symbol_ptr' | head -40
           echo "=== bind ==="
