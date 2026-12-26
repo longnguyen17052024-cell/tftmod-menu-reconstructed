@@ -700,6 +700,12 @@
     // Start new ImGui frame
     ImGui_ImplIOS_NewFrame();
     
+    // Temporary bools for ImGui Checkbox (requires bool*, not BOOL)
+    bool tmpAssistItems = _assistItemsSwitch.on;
+    bool tmpAssistSell = _assistSellSwitch.on;
+    bool tmpAssistBoard = _assistBoardSwitch.on;
+    bool tmpAssistLoot = _assistLootSwitch.on;
+    
     // Build ImGui menu window (without NoMove flag so it can be dragged on iPhone)
     ImGui::SetNextWindowSize(ImVec2(400, 550), ImGuiCond_FirstUseEver);
     ImGui::Begin("TFTMod Menu", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize);
@@ -707,16 +713,20 @@
     // Assist settings (moved from Settings tab)
     ImGui::Separator();
     ImGui::Text("Assist Settings (from Settings)");
-    if (ImGui::Checkbox("Assist Items", &_assistItemsSwitch.on)) {
+    if (ImGui::Checkbox("Assist Items", &tmpAssistItems)) {
+        _assistItemsSwitch.on = tmpAssistItems;
         [self onAssistSwitchChanged:_assistItemsSwitch];
     }
-    if (ImGui::Checkbox("Assist Sell", &_assistSellSwitch.on)) {
+    if (ImGui::Checkbox("Assist Sell", &tmpAssistSell)) {
+        _assistSellSwitch.on = tmpAssistSell;
         [self onAssistSwitchChanged:_assistSellSwitch];
     }
-    if (ImGui::Checkbox("Assist Board", &_assistBoardSwitch.on)) {
+    if (ImGui::Checkbox("Assist Board", &tmpAssistBoard)) {
+        _assistBoardSwitch.on = tmpAssistBoard;
         [self onAssistSwitchChanged:_assistBoardSwitch];
     }
-    if (ImGui::Checkbox("Assist Loot", &_assistLootSwitch.on)) {
+    if (ImGui::Checkbox("Assist Loot", &tmpAssistLoot)) {
+        _assistLootSwitch.on = tmpAssistLoot;
         [self onAssistSwitchChanged:_assistLootSwitch];
     }
     
@@ -732,6 +742,10 @@
     if (ImGui::Button("Stop")) [self onManualStop];
     
     ImGui::End();
+    
+    // Render ImGui draw data using OpenGL ES 2.0 renderer
+    ImGui_ImplOpenGLES2_RenderDrawLists(ImGui::GetDrawData());
+}
     
     // Render ImGui draw data using OpenGL ES 2.0 renderer
     ImGui_ImplOpenGLES2_RenderDrawLists(ImGui::GetDrawData());
