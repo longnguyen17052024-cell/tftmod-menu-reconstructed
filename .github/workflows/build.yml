@@ -43,6 +43,7 @@ jobs:
             -lobjc \
             -lSystem \
             -framework Foundation \
+            -framework CoreGraphics \
             -framework UIKit \
             -framework QuartzCore \
             -o tftmod.dylib \
