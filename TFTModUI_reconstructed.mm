@@ -700,9 +700,9 @@
     // Start new ImGui frame
     ImGui_ImplIOS_NewFrame();
     
-    // Build ImGui menu window
+    // Build ImGui menu window (without NoMove flag so it can be dragged on iPhone)
     ImGui::SetNextWindowSize(ImVec2(400, 550), ImGuiCond_FirstUseEver);
-    ImGui::Begin("TFTMod Menu", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
+    ImGui::Begin("TFTMod Menu", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize);
     
     // Mode selection buttons
     if (ImGui::Button("Assist Mode")) {
