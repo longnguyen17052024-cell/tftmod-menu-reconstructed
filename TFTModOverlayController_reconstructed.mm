@@ -1,46 +1,43 @@
-//
-//  TFTModOverlayController_reconstructed.mm
-//  Best-effort partial reconstruction (stub) from tftmod.dylib symbols/strings.
-//  NOT original source. NOT complete.
-//
+#import "TFTModOverlayController_reconstructed.h"
+#include "imgui.h"
+#include "imgui_impl_ios.h"
 
-#import "TFTModUI_reconstructed.h"
+@implementation TFTModOverlayController_reconstructed
 
-@interface TFTModOverlayController : NSObject
-+ (void)install;
-@end
++ (void)load {
+    // Register as a hook target
+    [self registerAsHookTarget];
+}
 
-@implementation TFTModOverlayController
+- (void)hookedApplicationDidFinishLaunching:(NSNotification *)notification {
+    // Initialize ImGui
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.FontGlobalScale = 1.5f; // Adjust scale for iPhone screen
 
-+ (void)install {
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [[TFTModUI shared] installOverlay];
-            NSLog(@"[TFTMod] reconstructed overlay installed");
-        });
-    });
+    // Setup platform and renderer backends
+    ImGui_ImplIOS_Init(self.window);
+    ImGui_ImplIOS_Init();
+}
+
+- (void)hookedApplicationWillResignActive:(NSNotification *)notification {
+    ImGui_ImplIOS_Shutdown();
+    ImGui::DestroyContext();
+}
+
+- (void)drawMenu {
+    ImGui::Begin("TFTMod Menu", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize);
+
+    // Menu items here
+    if (ImGui::Button("Assist Mode")) {
+        // Handle assist mode
+    }
+    if (ImGui::Button("Manual Mode")) {
+        // Handle manual mode
+    }
+
+    ImGui::End();
 }
 
 @end
-
-// Entry point: dylib is weak-loaded by the app executable; no external caller
-// invokes our install, so hook app launch notification + fallback timer.
-__attribute__((constructor)) static void tftmod_reconstructed_entry(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (UIApplication.sharedApplication.applicationState != UIApplicationStateInactive &&
-            UIApplication.sharedApplication.keyWindow != nil) {
-            [TFTModOverlayController install];
-        } else {
-            [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidFinishLaunchingNotification
-                                                                object:nil
-                                                                 queue:[NSOperationQueue mainQueue]
-                                                            usingBlock:^(NSNotification * _Nonnull note) {
-                [TFTModOverlayController install];
-            }];
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                [TFTModOverlayController install];
-            });
-        }
-    });
-}

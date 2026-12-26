@@ -27,6 +27,8 @@
 
 #import "TFTModUI_reconstructed.h"
 #import <QuartzCore/QuartzCore.h>
+#import "imgui_impl_ios.h"
+#import "imgui_impl_opengles2.h"
 // #import <WebKit/WebKit.h> // REMOVED: media feature removed
 
 #pragma mark - Passthrough views (names seen in binary)
@@ -134,6 +136,21 @@
     [self syncFloatBar];
     [self loadAssist];
     [self renderManual];
+
+    // Initialize ImGui for the menu
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(bounds.size.width, bounds.size.height);
+    io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+
+    // Initialize ImGui iOS platform backend
+    ImGui_ImplIOS_Init(self.window);
+
+    // Initialize ImGui OpenGL ES 2.0 renderer backend
+    // Note: This requires an active OpenGL ES context, which should be available
+    // after the game's main renderer has been initialized.
+    ImGui_ImplOpenGLES2_Init();
+
     [self setStatus:@"San sang - Mode: Assist" ok:YES];
 }
 
@@ -228,52 +245,91 @@
 #pragma mark - Panel / tabs (seen: buildPanelIn:, onTab)
 
 - (void)buildPanelIn:(UIView *)parent {
-    UIView *panel = [[UIView alloc] initWithFrame:CGRectMake(20, 150, MIN(820, parent.bounds.size.width - 40), 560)];
+    // Compact panel - will be used as a container or replaced by ImGui menu
+    // Original size was MIN(820, parent.bounds.size.width - 40), 560 which was too large for iPhone
+    // Using a smaller default size; ImGui renderImGui provides the primary menu interface
+    CGFloat panelWidth = MIN(300, parent.bounds.size.width - 40);
+    CGFloat panelHeight = 400;
+    UIView *panel = [[UIView alloc] initWithFrame:CGRectMake((parent.bounds.size.width - panelWidth) / 2, 100, panelWidth, panelHeight)];
     panel.backgroundColor = [UIColor colorWithRed:0.10 green:0.14 blue:0.24 alpha:0.96];
-    panel.layer.cornerRadius = 20;
+    panel.layer.cornerRadius = 16;
     panel.layer.borderWidth = 1;
     panel.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.08].CGColor;
     panel.hidden = YES; // start with icon visible; tap icon to open panel
     [parent addSubview:panel];
     self.panel = panel;
 
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16, 10, 280, 30)];
-    title.text = @"TFT MOD (reconstructed)";
-    title.textColor = UIColor.whiteColor;
-    title.font = [UIFont boldSystemFontOfSize:18];
-    [panel addSubview:title];
-
-    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, panel.bounds.size.height - 26, panel.bounds.size.width - 130, 20)];
+    // Status label
+    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(12, 8, panelWidth - 24, 20)];
     self.statusLabel.font = [UIFont systemFontOfSize:11];
     self.statusLabel.textColor = UIColor.systemGreenColor;
     [panel addSubview:self.statusLabel];
 
+    // Close button
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
-    close.frame = CGRectMake(panel.bounds.size.width - 44, 8, 36, 32);
+    close.frame = CGRectMake(panelWidth - 36, 8, 32, 30);
     [close setTitle:@"X" forState:UIControlStateNormal];
     [close addTarget:self action:@selector(togglePanel) forControlEvents:UIControlEventTouchUpInside];
     [panel addSubview:close];
     self.panelCloseBtn = close;
 
-    // Tabs: ONLY Manual / Comp / Skin (Auto/Media/Settings removed)
-    UISegmentedControl *tabs = [[UISegmentedControl alloc] initWithItems:@[@"Manual", @"Comp", @"Skin"]];
-    tabs.frame = CGRectMake(12, 52, panel.bounds.size.width - 24, 32);
-    tabs.selectedSegmentIndex = 0;
-    [tabs addTarget:self action:@selector(onTab:) forControlEvents:UIControlEventValueChanged];
-    [panel addSubview:tabs];
-    self.tabs = tabs;
+    // Mode segmented control (only Assist/Manual)
+    self.modeSeg = [[UISegmentedControl alloc] initWithItems:@[@"Assist", @"Manual"]];
+    self.modeSeg.frame = CGRectMake(12, 40, panelWidth - 24, 30);
+    self.modeSeg.selectedSegmentIndex = 0;
+    [self.modeSeg addTarget:self action:@selector(onModeChanged:) forControlEvents:UIControlEventValueChanged];
+    [panel addSubview:self.modeSeg];
 
-    UIView *content = [[UIView alloc] initWithFrame:CGRectMake(0, 92, panel.bounds.size.width, panel.bounds.size.height - 92)];
-    content.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [panel addSubview:content];
-
-    UIView *manual = [self buildManualView:CGRectMake(0,0,content.bounds.size.width,content.bounds.size.height)];
-    UIView *comp   = [self buildCompView:CGRectMake(0,0,content.bounds.size.width,content.bounds.size.height)];
-    UIView *skin   = [self buildSkinView:CGRectMake(0,0,content.bounds.size.width,content.bounds.size.height)];
-    // REMOVED: auto/media/settings views
-    for (UIView *v in @[manual, comp, skin]) { v.frame = content.bounds; [content addSubview:v]; }
-    self.pages = @[manual, comp, skin];
-    [self onTab:tabs];
+    // Assist switches (moved from Settings) - using existing helper methods
+    UILabel *assistHdr = [[UILabel alloc] initWithFrame:CGRectMake(12, 78, panelWidth - 24, 20)];
+    assistHdr.text = @"Assist (from Settings)";
+    assistHdr.textColor = UIColor.whiteColor;
+    assistHdr.font = [UIFont boldSystemFontOfSize:12];
+    [panel addSubview:assistHdr];
+    
+    // Assist items switch
+    _assistItemsSwitch = [UISwitch new];
+    _assistItemsSwitch.on = YES;
+    _assistItemsSwitch.frame = CGRectMake(12, 100, 0, 0); // frame set by layout
+    [panel addSubview:_assistItemsSwitch];
+    
+    // Assist sell switch
+    _assistSellSwitch = [UISwitch new];
+    _assistSellSwitch.on = NO;
+    _assistSellSwitch.frame = CGRectMake(12 + 100, 100, 0, 0); // frame set by layout
+    [panel addSubview:_assistSellSwitch];
+    
+    // Assist board switch
+    _assistBoardSwitch = [UISwitch new];
+    _assistBoardSwitch.on = NO;
+    _assistBoardSwitch.frame = CGRectMake(12 + 200, 100, 0, 0); // frame set by layout
+    [panel addSubview:_assistBoardSwitch];
+    
+    // Assist loot switch
+    _assistLootSwitch = [UISwitch new];
+    _assistLootSwitch.on = NO;
+    _assistLootSwitch.frame = CGRectMake(12 + 300, 100, 0, 0); // frame set by layout
+    [panel addSubview:_assistLootSwitch];
+    
+    // Layout assist switches properly
+    CGFloat switchY = 100;
+    _assistItemsSwitch.frame = CGRectMake(12, switchY, 140, 30);
+    _assistSellSwitch.frame = CGRectMake(12 + 150, switchY, 120, 30);
+    _assistBoardSwitch.frame = CGRectMake(12 + 270, switchY, 120, 30);
+    _assistLootSwitch.frame = CGRectMake(12 + 390, switchY, 120, 30);
+    
+    // 4 assist toggle buttons - tags 0..3 correspond to assistItems/assistSell/assistBoard/assistLoot
+    NSArray *titles = @[@"G", @"B", @"X", @"N"];
+    CGFloat bx = 12;
+    for (NSInteger i = 0; i < (NSInteger)titles.count; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        b.frame = CGRectMake(bx, switchY + 40, 44, 28);
+        b.tag = i; // 0..3
+        [b setTitle:titles[i] forState:UIControlStateNormal];
+        [b addTarget:self action:@selector(onAssist:) forControlEvents:UIControlEventTouchUpInside];
+        [panel addSubview:b];
+        bx += 54;
+    }
 }
 
 - (void)onTab:(UISegmentedControl *)seg {
@@ -638,6 +694,56 @@
     self.statusLabel.text = text;
     self.statusLabel.textColor = ok ? UIColor.systemGreenColor : UIColor.systemOrangeColor;
     [self addLog:text color:self.statusLabel.textColor];
+}
+
+- (void)renderImGui {
+    // Start new ImGui frame
+    ImGui_ImplIOS_NewFrame();
+    
+    // Build ImGui menu window
+    ImGui::SetNextWindowSize(ImVec2(400, 550), ImGuiCond_FirstUseEver);
+    ImGui::Begin("TFTMod Menu", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
+    
+    // Mode selection buttons
+    if (ImGui::Button("Assist Mode")) {
+        [self setModeAssist];
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Manual Mode")) {
+        [self setModeManual];
+    }
+    
+    // Assist settings (moved from Settings tab)
+    ImGui::Separator();
+    ImGui::Text("Assist Settings (from Settings)");
+    if (ImGui::Checkbox("Assist Items", &_assistItemsSwitch.on)) {
+        [self onAssistSwitchChanged:_assistItemsSwitch];
+    }
+    if (ImGui::Checkbox("Assist Sell", &_assistSellSwitch.on)) {
+        [self onAssistSwitchChanged:_assistSellSwitch];
+    }
+    if (ImGui::Checkbox("Assist Board", &_assistBoardSwitch.on)) {
+        [self onAssistSwitchChanged:_assistBoardSwitch];
+    }
+    if (ImGui::Checkbox("Assist Loot", &_assistLootSwitch.on)) {
+        [self onAssistSwitchChanged:_assistLootSwitch];
+    }
+    
+    // Manual options
+    ImGui::Separator();
+    ImGui::Text("Manual Settings");
+    if (ImGui::Button("Pick")) [self onManualPick];
+    ImGui::SameLine();
+    if (ImGui::Button("Hunt")) [self onManualHunt];
+    ImGui::SameLine();
+    if (ImGui::Button("Sell")) [self onManualSellJunk];
+    ImGui::SameLine();
+    if (ImGui::Button("Stop")) [self onManualStop];
+    
+    ImGui::End();
+    
+    // Render ImGui draw data using OpenGL ES 2.0 renderer
+    ImGui_ImplOpenGLES2_RenderDrawLists(ImGui::GetDrawData());
 }
 
 - (void)addLog:(NSString *)line color:(UIColor *)color {

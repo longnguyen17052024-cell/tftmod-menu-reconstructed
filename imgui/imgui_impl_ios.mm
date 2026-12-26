@@ -1,0 +1,84 @@
+#import "imgui_impl_ios.h"
+#import <UIKit/UIKit.h>
+#import <Foundation/Foundation.h>
+
+#ifndef GL_DEPTH_TEST
+#define GL_DEPTH_TEST 0x0B71
+#endif
+#ifndef GL_COLOR_BUFFER_BIT
+#define GL_COLOR_BUFFER_BIT 0x4000
+#endif
+#ifndef GL_DEPTH_BUFFER_BIT
+#define GL_DEPTH_BUFFER_BIT 0x0100
+#endif
+#ifndef GL_TEXTURE_2D
+#define GL_TEXTURE_2D 0x0DE1
+#endif
+#ifndef GL_BLEND
+#define GL_BLEND 0xBE2F
+#endif
+#ifndef GL_SRC_ALPHA
+#define GL_SRC_ALPHA 0x0303
+#endif
+#ifndef GL_ONE_MINUS_SRC_ALPHA
+#define GL_ONE_MINUS_SRC_ALPHA 0x0304
+#endif
+#ifndef GL_CULL_FACE
+#define GL_CULL_FACE 0x0B44
+#endif
+#ifndef GL_BLEND_EQUATION
+#define GL_BLEND_EQUATION 0x8030
+#endif
+#ifndef GL_BLEND_FUNC
+#define GL_BLEND_FUNC 0x80BE
+#endif
+#ifndef GL_MIN
+#define GL_MIN 0x8A2D
+#endif
+#ifndef GL_MAX
+#define GL_MAX 0x8A2E
+#endif
+
+@interface NSObject (ImGuiIOS)
+- (id <UIWindow>)window;
+- (UIView *)view;
+@end
+
+@implementation NSObject (ImGuiIOS)
+@end
+
+static id s_Window = nil;
+static UIView *s_NativeView = nil;
+
+bool ImGui_ImplIOS_Init(id <UIWindow> window) {
+    s_Window = window;
+    s_NativeView = window ? window.rootViewController.view : nil;
+    return s_NativeView != nil;
+}
+
+void ImGui_ImplIOS_Shutdown() {
+    s_Window = nil;
+    s_NativeView = nil;
+}
+
+void ImGui_ImplIOS_NewFrame() {
+    // ImGui new frame setup
+    ImGuiIO& io = ImGui::GetIO();
+    // Store display size from native view
+    if (s_NativeView) {
+        CGRect bounds = s_NativeView.bounds;
+        io.DisplaySize = ImVec2(bounds.size.width, bounds.size.height);
+        io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+    }
+    ImGui::NewFrame();
+}
+
+void ImGui_ImplIOS_RenderDrawLists(ImDrawData* draw_data) {
+    // Render ImGui draw data using OpenGL ES 2.0 backend
+    ImGui_ImplOpenGLES2_RenderDrawLists(draw_data);
+}
+
+// Helper to get native view
+id ImGui_ImplIOS_GetNativeView(id <UIWindow> window) {
+    return window ? window.rootViewController.view : nil;
+}
