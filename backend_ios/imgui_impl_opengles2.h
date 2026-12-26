@@ -9,5 +9,6 @@ bool        ImGui_ImplOpenGLES2_Init();
 void        ImGui_ImplOpenGLES2_Shutdown();
 void        ImGui_ImplOpenGLES2_NewFrame();
 void        ImGui_ImplOpenGLES2_RenderDrawLists(ImDrawData* draw_data);
+void        ImGui_ImplOpenGLES2_RenderDrawData(ImDrawData* draw_data);
 
 #endif /* IMGUI_IMPL_OPENGLES2_H */
