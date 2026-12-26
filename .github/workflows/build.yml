@@ -33,6 +33,7 @@ jobs:
           curl -fsSL https://github.com/ocornut/imgui/archive/refs/tags/v1.89.9.tar.gz -o imgui.tar.gz
           mkdir imgui_clean
           tar xf imgui.tar.gz -C imgui_clean --strip-components=1
+          cp imgui/imgui_impl_ios.h imgui/imgui_impl_opengles2.h imgui_clean/
           sudo apt-get install -y libc++-dev
           ls /usr/include/c++/v1 | head -3
 
@@ -43,7 +44,6 @@ jobs:
             -target arm64-apple-ios13.0 \
             -isysroot "$PWD/sdk" \
             -I "$PWD/imgui_clean" \
-            -I "$PWD/imgui" \
             -isystem /usr/include/c++/v1 \
             -dynamiclib \
             -fobjc-arc \
