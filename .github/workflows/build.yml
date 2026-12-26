@@ -38,11 +38,13 @@ jobs:
             -fobjc-arc \
             -fblocks \
             -fno-stack-protector \
+            -stdlib=libc++ \
             -install_name "@executable_path/Frameworks/tftmod.dylib" \
             -fuse-ld=lld \
             -Wl,-undefined,dynamic_lookup \
             -lobjc \
             -lSystem \
+            -lc++abi \
             -framework Foundation \
             -framework CoreGraphics \
             -framework UIKit \
