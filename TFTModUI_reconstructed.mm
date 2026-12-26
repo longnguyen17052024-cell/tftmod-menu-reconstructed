@@ -704,28 +704,19 @@
     ImGui::SetNextWindowSize(ImVec2(400, 550), ImGuiCond_FirstUseEver);
     ImGui::Begin("TFTMod Menu", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize);
     
-    // Mode selection buttons
-    if (ImGui::Button("Assist Mode")) {
-        [self setModeAssist];
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Manual Mode")) {
-        [self setModeManual];
-    }
-    
     // Assist settings (moved from Settings tab)
     ImGui::Separator();
     ImGui::Text("Assist Settings (from Settings)");
-    if (ImGui::Checkbox("Assist Items", &_assistItemsSwitch.on)) {
+    if (ImGui::Checkbox("Assist Items", _assistItemsSwitch.on)) {
         [self onAssistSwitchChanged:_assistItemsSwitch];
     }
-    if (ImGui::Checkbox("Assist Sell", &_assistSellSwitch.on)) {
+    if (ImGui::Checkbox("Assist Sell", _assistSellSwitch.on)) {
         [self onAssistSwitchChanged:_assistSellSwitch];
     }
-    if (ImGui::Checkbox("Assist Board", &_assistBoardSwitch.on)) {
+    if (ImGui::Checkbox("Assist Board", _assistBoardSwitch.on)) {
         [self onAssistSwitchChanged:_assistBoardSwitch];
     }
-    if (ImGui::Checkbox("Assist Loot", &_assistLootSwitch.on)) {
+    if (ImGui::Checkbox("Assist Loot", _assistLootSwitch.on)) {
         [self onAssistSwitchChanged:_assistLootSwitch];
     }
     

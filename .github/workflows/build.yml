@@ -30,9 +30,10 @@ jobs:
       - name: Build arm64-apple-ios dylib
         run: |
           set -euo pipefail
-          clang -x objective-c \
+          clang -x objective-c++ \
             -target arm64-apple-ios13.0 \
             -isysroot "$PWD/sdk" \
+            -I "$PWD/imgui" \
             -dynamiclib \
             -fobjc-arc \
             -fblocks \

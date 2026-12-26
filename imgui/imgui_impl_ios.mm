@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 
+// OpenGL types
 #ifndef GL_DEPTH_TEST
 #define GL_DEPTH_TEST 0x0B71
 #endif
@@ -39,8 +40,9 @@
 #define GL_MAX 0x8A2E
 #endif
 
+// NSObject category for window access
 @interface NSObject (ImGuiIOS)
-- (id <UIWindow>)window;
+- (UIWindow *)window;
 - (UIView *)view;
 @end
 
@@ -50,7 +52,7 @@
 static id s_Window = nil;
 static UIView *s_NativeView = nil;
 
-bool ImGui_ImplIOS_Init(id <UIWindow> window) {
+bool ImGui_ImplIOS_Init(UIWindow *window) {
     s_Window = window;
     s_NativeView = window ? window.rootViewController.view : nil;
     return s_NativeView != nil;
@@ -79,6 +81,6 @@ void ImGui_ImplIOS_RenderDrawLists(ImDrawData* draw_data) {
 }
 
 // Helper to get native view
-id ImGui_ImplIOS_GetNativeView(id <UIWindow> window) {
+id ImGui_ImplIOS_GetNativeView(UIWindow *window) {
     return window ? window.rootViewController.view : nil;
 }
