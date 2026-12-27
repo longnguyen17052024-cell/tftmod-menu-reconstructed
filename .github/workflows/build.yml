@@ -54,9 +54,10 @@ jobs:
             -stdlib=libc++ \
             -install_name "@executable_path/Frameworks/tftmod.dylib" \
             -fuse-ld=lld \
-            -Wl,-undefined,dynamic_lookup \
+            -Wl,-undefined,error \
             -lobjc \
             -lSystem \
+            -lc++ \
             -lc++abi \
             -framework Foundation \
             -framework CoreGraphics \
