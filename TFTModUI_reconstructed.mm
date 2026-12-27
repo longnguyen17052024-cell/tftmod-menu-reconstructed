@@ -50,8 +50,10 @@
 @implementation TFTModPassthroughWindow
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hit = [super hitTest:point withEvent:event];
-    // root is TFTModPassthroughView and returns nil on empty areas,
-    // so touches fall through to the game except on our controls.
+    // When the root passthrough view returns nil on empty areas, UIView's
+    // hitTest falls back to returning the window itself. Returning nil here
+    // lets UIApplication deliver the touch to the game window underneath.
+    if (hit == self || hit == self.rootViewController.view) return nil;
     return hit;
 }
 @end
