@@ -273,6 +273,7 @@
     self.panel.alpha = 0.0;
     self.panel.userInteractionEnabled = NO;
     self.panel.hidden = YES;
+    weave_menu::set_visible(false);
 
     // Drive ImGui/weave rendering (throttled; paused while hidden to avoid CPU kill)
     // Use NSTimer (Foundation) instead of CADisplayLink to avoid dyld symbol issues.
@@ -310,10 +311,12 @@
         // placePanelNearIcon (seen)
         self.panel.hidden = NO;
         self.icon.hidden = NO;
+        weave_menu::set_visible(true);
         self.imguiTimer.fireDate = [NSDate date];
     } else {
         self.panel.hidden = YES;
         self.icon.hidden = NO;
+        weave_menu::set_visible(false);
         self.imguiTimer.fireDate = [NSDate distantFuture];
     }
     // Original had special case for Media tab (index 4 pre-removal) to ensure WKWebView.

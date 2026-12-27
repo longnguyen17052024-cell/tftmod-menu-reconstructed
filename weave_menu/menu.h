@@ -5,5 +5,6 @@ namespace weave_menu {
     void render();
     void register_pages();
     bool is_point_in_window(float x, float y);
+    void set_visible(bool v);
 }
 #endif

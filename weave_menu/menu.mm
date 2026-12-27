@@ -20,6 +20,7 @@ namespace weave_menu {
 
 static bool s_initialized = false;
 static ImRect s_window_rect;
+static bool s_menu_visible = false;
 
 void initialize( ) {
     ImGui::StyleColorsDark( );
@@ -182,8 +183,10 @@ void render( ) {
     ui::handle_anims( );
 }
 
+void set_visible( bool v ) { s_menu_visible = v; }
+
 bool is_point_in_window( float x, float y ) {
-    return s_window_rect.Contains( ImVec2( x, y ) );
+    return s_menu_visible && s_window_rect.Contains( ImVec2( x, y ) );
 }
 
 static void draw_assist_settings() {
