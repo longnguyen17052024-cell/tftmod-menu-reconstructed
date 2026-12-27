@@ -1,5 +1,5 @@
 #pragma once
-#include "../imgui/imgui_internal.h"
+#include "imgui_internal.h"
 #include <unordered_map>
 
 template < typename T >
