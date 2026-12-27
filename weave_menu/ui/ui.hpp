@@ -50,13 +50,8 @@ namespace ui {
 	inline int cur_tab = 0;
 	inline int next_tab = 0;
 	inline std::vector< tab_t > tabs = {
-		{ ICON_FA_SKULL, "Ragebot", { "Aimbot", "Exploits", "Anti-aim", "Misc##1" } },
-		{ ICON_FA_CROSSHAIRS, "Legitbot", { "Aimbot##1", "Triggerbot" } },
-		{ ICON_FA_EYE, "Visuals", { "Enemies", "Allies", "World" } },
-		{ ICON_FA_GEAR, "Misc", { "Subtab", "Subtab 1" } },
-		{ ICON_FA_BRUSH, "Skins", { } },
-		{ ICON_FA_CODE, "Scripts", { } },
-		{ ICON_FA_FILE, "Configs", { } }
+		{ ICON_FA_CROSSHAIRS, "Assist", { } },
+		{ ICON_FA_GEAR, "Manual", { } }
 	};
 	void tab( int num );
 	void subtab( int num, int tab_num );

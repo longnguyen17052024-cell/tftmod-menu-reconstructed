@@ -157,6 +157,15 @@
     // register weave pages (TFTMod settings)
     weave_menu::register_pages();
 
+    // Hide old UIKit panel; use it only as visibility flag for weave ImGui menu.
+    self.panel.alpha = 0.0;
+    self.panel.userInteractionEnabled = NO;
+    self.panel.hidden = YES;
+
+    // Drive ImGui/weave rendering
+    CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tickImGui:)];
+    [link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+
     [self setStatus:@"San sang - Mode: Assist" ok:YES];
 }
 
@@ -702,14 +711,18 @@
     [self addLog:text color:self.statusLabel.textColor];
 }
 
-- (void)renderImGui {
-    // Start new ImGui frame
+- (void)tickImGui:(CADisplayLink *)link {
+    (void)link;
+    [self renderImGuiFrame];
+}
+
+- (void)renderImGuiFrame {
+    if (self.panel.hidden) return;
+    if (!ImGui::GetCurrentContext()) return;
+
     ImGui_ImplIOS_NewFrame();
-
-    // weave-style menu (ported from Ch1nChun/ImGuiMenu-s "weave")
     weave_menu::render();
-
-    // Render ImGui draw data using OpenGL ES 2.0 renderer
+    ImGui::Render();
     ImGui_ImplOpenGLES2_RenderDrawLists(ImGui::GetDrawData());
 }
 - (void)addLog:(NSString *)line color:(UIColor *)color {

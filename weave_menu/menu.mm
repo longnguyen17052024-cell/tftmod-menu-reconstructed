@@ -90,11 +90,13 @@ void render( ) {
 
     // scale for iPhone: shrink the 670x478 window to fit
     ImVec2 ds = io( ).DisplaySize;
-    float w = ui::size.x, h = ui::size.y;
-    if ( ds.x < w + 20 ) { float k = ( ds.x - 20 ) / w; w *= k; h *= k; ui::size = { w, h }; }
+    float w = 670.f, h = 478.f;
+    if ( ds.x > 0 && ds.x < w + 20 ) { float k = ( ds.x - 20 ) / w; w *= k; h *= k; }
+    if ( ds.y > 0 && ds.y < h + 20 ) { float k = ( ds.y - 20 ) / h; w *= k; h *= k; }
 
-    ImGui::SetNextWindowSize( ui::size );
+    ImGui::SetNextWindowSize( ImVec2(w, h), ImGuiCond_FirstUseEver );
     ImGui::SetNextWindowPos( { ( ds.x - w ) / 2, ( ds.y - h ) / 2 }, ImGuiCond_FirstUseEver );
+    // Movable on iPhone (no NoMove); keep weave look (no OS title bar/background)
     ImGui::Begin( "weave", 0, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground );
     {
         // ---- nav sidebar ----
@@ -170,37 +172,58 @@ void render( ) {
     ui::handle_anims( );
 }
 
+static void draw_assist_settings() {
+    if (ImGui::Checkbox("Assist items", &g_assistItems)) save_bool(@"tftmod.assistItems", g_assistItems);
+    if (ImGui::Checkbox("Assist sell",  &g_assistSell))  save_bool(@"tftmod.assistSell",  g_assistSell);
+    if (ImGui::Checkbox("Assist board", &g_assistBoard)) save_bool(@"tftmod.assistBoard", g_assistBoard);
+    if (ImGui::Checkbox("Assist loot",  &g_assistLoot))  save_bool(@"tftmod.assistLoot",  g_assistLoot);
+}
+
 void register_pages( ) {
     load_settings( );
 
-    // keep the weave demo tabs' structure but only fill the first with TFTMod content
+    // Assist tab
     ui::add_page( 0, [ ]( ) {
-        static float col[4] = { 0.84f, 0.38f, 0.08f, 1.f };
         ImGui::BeginGroup( ); {
             ui::begin_child( "Assist", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
-                ImGui::Checkbox( "Assist items", &g_assistItems );
-                if ( ImGui::IsItemClicked( ) ) save_bool( @"tftmod.assistItems", g_assistItems );
-                ImGui::Checkbox( "Assist sell", &g_assistSell );
-                if ( ImGui::IsItemClicked( ) ) save_bool( @"tftmod.assistSell", g_assistSell );
-                ImGui::Checkbox( "Assist board", &g_assistBoard );
-                if ( ImGui::IsItemClicked( ) ) save_bool( @"tftmod.assistBoard", g_assistBoard );
-                ImGui::Checkbox( "Assist loot", &g_assistLoot );
-                if ( ImGui::IsItemClicked( ) ) save_bool( @"tftmod.assistLoot", g_assistLoot );
+                ImGui::TextDisabled("Assist mode");
+                ImGui::Spacing();
+                draw_assist_settings();
             }
             ui::end_child( );
         }
         ImGui::EndGroup( );
         ImGui::SameLine( );
         ImGui::BeginGroup( ); {
-            ui::begin_child( "Colors", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ( ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 ) / 2 - GImGui->Style.ItemSpacing.y / 2 } ); {
-                ui::color( "Accent", col );
+            ui::begin_child( "Info", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
+                ImGui::TextWrapped("Weave-style menu (iOS). Drag window to move.");
+                ImGui::Spacing();
+                ImGui::TextDisabled("Only Assist + Manual are enabled.");
             }
             ui::end_child( );
-            ui::begin_child( "Manual", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ( ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 ) / 2 - GImGui->Style.ItemSpacing.y / 2 } ); {
+        }
+        ImGui::EndGroup( );
+    } );
+
+    // Manual tab (Assist settings moved here too)
+    ui::add_page( 1, [ ]( ) {
+        ImGui::BeginGroup( ); {
+            ui::begin_child( "Manual", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
                 ImGui::InputText( "Search", g_search, sizeof( g_search ) );
-                ImGui::Button( "Pick", { ImGui::CalcItemWidth( ), 32 } );
-                ImGui::Button( "Hunt", { ImGui::CalcItemWidth( ), 32 } );
-                ImGui::Button( "Sell junk", { ImGui::CalcItemWidth( ), 32 } );
+                if (ImGui::Button( "Pick", { ImGui::CalcItemWidth( ), 32 } )) { /* hook/manual action */ }
+                if (ImGui::Button( "Hunt", { ImGui::CalcItemWidth( ), 32 } )) { /* hook/manual action */ }
+                if (ImGui::Button( "Sell junk", { ImGui::CalcItemWidth( ), 32 } )) { /* hook/manual action */ }
+                if (ImGui::Button( "Stop", { ImGui::CalcItemWidth( ), 32 } )) { /* hook/manual action */ }
+            }
+            ui::end_child( );
+        }
+        ImGui::EndGroup( );
+        ImGui::SameLine( );
+        ImGui::BeginGroup( ); {
+            ui::begin_child( "Assist Settings", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
+                ImGui::TextDisabled("Moved from Settings");
+                ImGui::Spacing();
+                draw_assist_settings();
             }
             ui::end_child( );
         }
