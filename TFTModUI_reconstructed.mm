@@ -57,6 +57,37 @@
 @end
 
 
+#pragma mark - Weave palette (matches weave_menu::initialize)
+
+static UIColor *TFTWeaveWindowBg(void) { return [UIColor colorWithRed:0.07f green:0.07f blue:0.10f alpha:0.97f]; }
+static UIColor *TFTWeaveChildBg(void)  { return [UIColor colorWithRed:0.10f green:0.10f blue:0.15f alpha:1.00f]; }
+static UIColor *TFTWeaveHeader(void)   { return [UIColor colorWithRed:0.14f green:0.14f blue:0.20f alpha:1.00f]; }
+static UIColor *TFTWeaveFrameBg(void)  { return [UIColor colorWithRed:0.13f green:0.13f blue:0.19f alpha:1.00f]; }
+static UIColor *TFTWeaveBorder(void)   { return [UIColor colorWithRed:0.16f green:0.16f blue:0.22f alpha:1.00f]; }
+static UIColor *TFTWeaveText(void)     { return [UIColor colorWithRed:0.95f green:0.95f blue:0.95f alpha:1.00f]; }
+static UIColor *TFTWeaveScheme(void)   { return [UIColor colorWithRed:215.f/255.f green:96.f/255.f blue:20.f/255.f alpha:1.00f]; }
+
+static void TFTWeaveStyleView(UIView *view, CGFloat radius) {
+    view.layer.cornerRadius = radius;
+    view.layer.borderWidth = 1.f;
+    view.layer.borderColor = TFTWeaveBorder().CGColor;
+    // 2px orange accent along the bottom, matching the weave header underline
+    UIView *accent = [[UIView alloc] initWithFrame:CGRectMake(0, CGRectGetHeight(view.bounds) - 2, CGRectGetWidth(view.bounds), 2)];
+    accent.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+    accent.backgroundColor = TFTWeaveScheme();
+    accent.tag = 0x57454156; // 'WEAV'
+    [view addSubview:accent];
+}
+
+static CGPoint TFTWeaveSavedCenter(NSString *key, CGPoint fallback) {
+    NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:key];
+    if (saved.length) {
+        CGPoint c = CGPointFromString(saved);
+        if (isfinite(c.x) && isfinite(c.y) && c.x > 0 && c.y > 0) return c;
+    }
+    return fallback;
+}
+
 #pragma mark - ImGui OpenGL ES surface (CAEAGLLayer)
 
 // Resolve EAGLContext at runtime via objc_getClass so the dylib does not carry a
@@ -75,10 +106,18 @@ static id TFTModEAGLContextCreate(void) {
     return ((id (*)(id, SEL, NSUInteger))objc_msgSend)(ctx, @selector(initWithAPI:), (NSUInteger)kEAGLRenderingAPIOpenGLES2);
 }
 
-static void TFTModEAGLSetCurrent(id ctx) {
+static id TFTModEAGLCurrent(void) {
     Class cls = TFTModEAGLContextClass();
-    if (!cls || !ctx) return;
-    ((void (*)(id, SEL, id))objc_msgSend)(cls, @selector(setCurrentContext:), ctx);
+    if (!cls) return nil;
+    return ((id (*)(id, SEL))objc_msgSend)(cls, @selector(currentContext));
+}
+
+static id TFTModEAGLSetCurrent(id ctx) {
+    Class cls = TFTModEAGLContextClass();
+    if (!cls) return nil;
+    id prev = TFTModEAGLCurrent();
+    if (ctx) ((void (*)(id, SEL, id))objc_msgSend)(cls, @selector(setCurrentContext:), ctx);
+    return prev;
 }
 
 static BOOL TFTModEAGLRenderbufferStorage(id ctx, GLenum target, id layer) {
@@ -97,10 +136,14 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
 @property (nonatomic, readonly) GLuint pixelHeight;
 - (void)makeCurrent;
 - (void)present;
+- (void)clearSurface;
+- (void)restorePreviousContext;
 @end
 
 @implementation TFTModImGuiEAGLView {
     id _context;
+    id _savedPrevContext;
+    BOOL _hasSavedPrev;
     GLuint _framebuffer;
     GLuint _renderbuffer;
     GLuint _pixelWidth;
@@ -122,10 +165,12 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
         };
         _context = TFTModEAGLContextCreate();
         if (_context) {
-            TFTModEAGLSetCurrent(_context);
+            _savedPrevContext = TFTModEAGLSetCurrent(_context);
+            _hasSavedPrev = YES;
             glGenFramebuffers(1, &_framebuffer);
             glGenRenderbuffers(1, &_renderbuffer);
             [self resize];
+            [self clearSurface];
         } else {
             NSLog(@"[TFTMod] EAGLContext init failed");
         }
@@ -150,7 +195,12 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
 
 - (void)makeCurrent {
     if (!_context) return;
-    TFTModEAGLSetCurrent(_context);
+    if (!_hasSavedPrev) {
+        _savedPrevContext = TFTModEAGLSetCurrent(_context);
+        _hasSavedPrev = YES;
+    } else {
+        TFTModEAGLSetCurrent(_context);
+    }
     [self resize];
 }
 
@@ -158,11 +208,29 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     if (!_context) return;
     glBindRenderbuffer(GL_RENDERBUFFER, _renderbuffer);
     TFTModEAGLPresentRenderbuffer(_context, GL_RENDERBUFFER);
+    [self restorePreviousContext];
+}
+
+- (void)restorePreviousContext {
+    if (!_hasSavedPrev) return;
+    _hasSavedPrev = NO;
+    if (_savedPrevContext) TFTModEAGLSetCurrent(_savedPrevContext);
+    _savedPrevContext = nil;
+}
+
+- (void)clearSurface {
+    if (!_context) return;
+    [self makeCurrent];
+    glBindFramebuffer(GL_FRAMEBUFFER, _framebuffer);
+    glViewport(0, 0, (GLsizei)_pixelWidth, (GLsizei)_pixelHeight);
+    glClearColor(0.f, 0.f, 0.f, 0.f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    [self present];
 }
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     // Only consume touches inside the ImGui weave window; game gets everything else.
-    if (!weave_menu::is_point_in_window((float)point.x, (float)point.y)) return nil;
+    if (self.hidden || !weave_menu::is_point_in_window((float)point.x, (float)point.y)) return nil;
     return self;
 }
 
@@ -173,6 +241,7 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     ImGuiIO &io = ImGui::GetIO();
     io.MousePos = ImVec2((float)p.x, (float)p.y);
     io.MouseDown[0] = down ? true : false;
+    if (!down) io.MouseClicked[0] = false;
 }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self updateMouse:touches down:YES]; }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self updateMouse:touches down:YES]; }
@@ -289,6 +358,7 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     // EAGL render surface inside our overlay root
     TFTModImGuiEAGLView *glView = [[TFTModImGuiEAGLView alloc] initWithFrame:bounds];
     glView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    glView.hidden = YES; // no stale/black EAGL layer until the menu is opened
     [self.root insertSubview:glView atIndex:0];
     self.glView = glView;
 
@@ -326,28 +396,57 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
 - (void)buildIconIn:(UIView *)parent at:(CGPoint)origin {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
     b.frame = (CGRect){origin, {58, 58}};
-    b.layer.cornerRadius = 16;
+    b.center = TFTWeaveSavedCenter(@"tftmod.iconCenter", CGPointMake(origin.x + 29, origin.y + 29));
     b.clipsToBounds = YES;
-    b.backgroundColor = [UIColor colorWithRed:0.23 green:0.16 blue:0.42 alpha:1.0];
+    b.backgroundColor = TFTWeaveChildBg();
+    TFTWeaveStyleView(b, 12.f);
     [b setTitle:@"TFT\nMOD" forState:UIControlStateNormal];
+    [b setTitleColor:TFTWeaveText() forState:UIControlStateNormal];
+    [b setTitleColor:TFTWeaveScheme() forState:UIControlStateHighlighted];
     b.titleLabel.numberOfLines = 2;
     b.titleLabel.textAlignment = NSTextAlignmentCenter;
     b.titleLabel.font = [UIFont boldSystemFontOfSize:14];
     [b addTarget:self action:@selector(togglePanel) forControlEvents:UIControlEventTouchUpInside];
-    // Original also adds drag gesture for icon.
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onIconPan:)];
+    [b addGestureRecognizer:pan];
     [parent addSubview:b];
     self.icon = b;
 }
 
+- (void)onIconPan:(UIPanGestureRecognizer *)pan {
+    UIView *v = pan.view;
+    if (!v || !self.root) return;
+    CGPoint tr = [pan translationInView:self.root];
+    CGPoint c = v.center;
+    c.x += tr.x; c.y += tr.y;
+    CGFloat padX = 29.f, padTop = 59.f, padBot = 20.f;
+    c.x = MIN(MAX(c.x, padX), CGRectGetWidth(self.root.bounds) - padX);
+    c.y = MIN(MAX(c.y, padTop), CGRectGetHeight(self.root.bounds) - padBot);
+    v.center = c;
+    [pan setTranslation:CGPointZero inView:self.root];
+    if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled) {
+        [NSUserDefaults.standardUserDefaults setObject:NSStringFromCGPoint(c) forKey:@"tftmod.iconCenter"];
+        [NSUserDefaults.standardUserDefaults synchronize];
+    }
+}
+
 - (void)togglePanel {
     BOOL show = self.panel.hidden;
+    ImGuiIO &io = ImGui::GetIO();
+    io.MouseDown[0] = false;
+    io.MouseClicked[0] = false;
     if (show) {
         // placePanelNearIcon (seen)
         self.panel.hidden = NO;
         self.icon.hidden = NO;
+        self.glView.hidden = NO;
         weave_menu::set_visible(true);
         self.imguiTimer.fireDate = [NSDate date];
     } else {
+        // Clear and hide the EAGL overlay before pausing the timer; otherwise the
+        // last presented CAEAGLLayer frame stays on screen and looks like a freeze.
+        [(TFTModImGuiEAGLView *)self.glView clearSurface];
+        self.glView.hidden = YES;
         self.panel.hidden = YES;
         self.icon.hidden = NO;
         weave_menu::set_visible(false);
@@ -361,14 +460,14 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
 
 - (void)buildFloatBarIn:(UIView *)parent {
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(96, 92, 320, 44)];
-    bar.backgroundColor = [UIColor colorWithRed:0.12 green:0.14 blue:0.28 alpha:0.95];
-    bar.layer.cornerRadius = 16;
+    bar.backgroundColor = TFTWeaveWindowBg();
+    TFTWeaveStyleView(bar, 12.f);
     [parent addSubview:bar];
     self.floatBar = bar;
 
     UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(10, 17, 9, 9)];
     dot.layer.cornerRadius = 4.5;
-    dot.backgroundColor = UIColor.systemGreenColor;
+    dot.backgroundColor = TFTWeaveScheme();
     [bar addSubview:dot];
     self.floatDot = dot;
 
@@ -382,23 +481,54 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     for (UIButton *b in @[self.floatSuggestBtn, self.floatRollBtn, self.floatLvlBtn, self.floatMenuBtn, self.floatFoldBtn]) {
         [bar addSubview:b];
     }
+    [self layoutFloatBar];
+    CGPoint defCenter = CGPointMake(CGRectGetMidX(bar.frame), CGRectGetMidY(bar.frame));
+    bar.center = TFTWeaveSavedCenter(@"tftmod.floatBarCenter", defCenter);
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onFloatBarPan:)];
+    [bar addGestureRecognizer:pan];
 }
 
 - (UIButton *)floatButton:(NSString *)title action:(SEL)action {
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
     [b setTitle:title forState:UIControlStateNormal];
+    [b setTitleColor:TFTWeaveText() forState:UIControlStateNormal];
+    [b setTitleColor:TFTWeaveScheme() forState:UIControlStateHighlighted];
     b.titleLabel.font = [UIFont boldSystemFontOfSize:12];
+    b.backgroundColor = TFTWeaveFrameBg();
+    b.layer.cornerRadius = 6.f;
+    b.layer.borderWidth = 1.f;
+    b.layer.borderColor = TFTWeaveBorder().CGColor;
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     [b sizeToFit];
+    CGRect f = b.frame;
+    f.size.width += 16.f;
+    f.size.height = 28.f;
+    b.frame = f;
     return b;
+}
+
+- (void)onFloatBarPan:(UIPanGestureRecognizer *)pan {
+    UIView *v = pan.view;
+    if (!v || !self.root) return;
+    CGPoint tr = [pan translationInView:self.root];
+    CGPoint c = v.center;
+    c.x += tr.x; c.y += tr.y;
+    CGFloat halfW = CGRectGetWidth(v.bounds) / 2.f;
+    c.x = MIN(MAX(c.x, halfW + 6.f), CGRectGetWidth(self.root.bounds) - halfW - 6.f);
+    c.y = MIN(MAX(c.y, 22.f), CGRectGetHeight(self.root.bounds) - 30.f);
+    v.center = c;
+    [pan setTranslation:CGPointZero inView:self.root];
+    if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled) {
+        [NSUserDefaults.standardUserDefaults setObject:NSStringFromCGPoint(c) forKey:@"tftmod.floatBarCenter"];
+        [NSUserDefaults.standardUserDefaults synchronize];
+    }
 }
 
 - (void)layoutFloatBar {
     // Original uses tftmod.v3.floatCompact; here simplified.
     CGFloat x = 24;
     for (UIButton *b in @[self.floatSuggestBtn, self.floatRollBtn, self.floatLvlBtn, self.floatMenuBtn, self.floatFoldBtn]) {
-        [b sizeToFit];
-        b.frame = CGRectMake(x, 8, b.bounds.size.width + 16, 28);
+        b.frame = CGRectMake(x, 8, b.bounds.size.width, 28);
         x = CGRectGetMaxX(b.frame) + 6;
     }
     CGRect f = self.floatBar.frame;
@@ -422,10 +552,8 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     CGFloat panelWidth = MIN(300, parent.bounds.size.width - 40);
     CGFloat panelHeight = 400;
     UIView *panel = [[UIView alloc] initWithFrame:CGRectMake((parent.bounds.size.width - panelWidth) / 2, 100, panelWidth, panelHeight)];
-    panel.backgroundColor = [UIColor colorWithRed:0.10 green:0.14 blue:0.24 alpha:0.96];
-    panel.layer.cornerRadius = 16;
-    panel.layer.borderWidth = 1;
-    panel.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.08].CGColor;
+    panel.backgroundColor = TFTWeaveWindowBg();
+    TFTWeaveStyleView(panel, 12.f);
     panel.hidden = YES; // start with icon visible; tap icon to open panel
     [parent addSubview:panel];
     self.panel = panel;
@@ -437,9 +565,13 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     [panel addSubview:self.statusLabel];
 
     // Close button
-    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeCustom];
     close.frame = CGRectMake(panelWidth - 36, 8, 32, 30);
+    close.backgroundColor = TFTWeaveFrameBg();
+    close.layer.cornerRadius = 6.f;
     [close setTitle:@"X" forState:UIControlStateNormal];
+    [close setTitleColor:TFTWeaveText() forState:UIControlStateNormal];
+    [close setTitleColor:TFTWeaveScheme() forState:UIControlStateHighlighted];
     [close addTarget:self action:@selector(togglePanel) forControlEvents:UIControlEventTouchUpInside];
     [panel addSubview:close];
     self.panelCloseBtn = close;
