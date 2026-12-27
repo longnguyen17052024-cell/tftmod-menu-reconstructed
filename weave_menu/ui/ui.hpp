@@ -16,6 +16,9 @@ using namespace ImGui;
 
 #define font( n ) ImGui::GetIO( ).Fonts->Fonts[ n ]
 
+#define ALPHA    ( ImGuiColorEditFlags_AlphaPreview | ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_InputRGB | ImGuiColorEditFlags_Float | ImGuiColorEditFlags_NoDragDrop | ImGuiColorEditFlags_PickerHueBar | ImGuiColorEditFlags_NoBorder )
+#define NO_ALPHA ( ImGuiColorEditFlags_NoTooltip    | ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoAlpha | ImGuiColorEditFlags_InputRGB | ImGuiColorEditFlags_Float | ImGuiColorEditFlags_NoDragDrop | ImGuiColorEditFlags_PickerHueBar | ImGuiColorEditFlags_NoBorder )
+
 struct tab_t {
 	const char* m_icon;
 	const char* m_name;
@@ -57,6 +60,10 @@ namespace ui {
 	};
 	void tab( int num );
 	void subtab( int num, int tab_num );
+
+	void rotate_start( );
+	ImVec2 rotation_center( );
+	void rotate_end( float rad, ImVec2 center );
 
 	void begin_child( const char* name, ImVec2 size );
 	void end_child( );

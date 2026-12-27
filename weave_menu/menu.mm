@@ -1,5 +1,9 @@
 // weave-style menu for iOS (ported from Ch1nChun/ImGuiMenu-s "weave free" DirectX9)
 // DX9/blur/textures removed; GLES2 backend + gradient-free fills used instead.
+
+#ifndef IMGUI_DEFINE_MATH_OPERATORS
+#define IMGUI_DEFINE_MATH_OPERATORS
+#endif
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import "imgui.h"
@@ -103,7 +107,7 @@ void render( ) {
                 // logo text instead of image
                 const char* logo = "TFT MOD";
                 ImVec2 ts = ImGui::CalcTextSize( logo, 0, 1 );
-                ImGui::GetWindowDrawList( )->AddText( font( 3 ), font( 3 )->FontSize, { ImGui::GetWindowPos( ).x + ( ImGui::GetWindowWidth( ) - ts.x ) / 2, ImGui::GetWindowPos( ).y + ( ImGui::GetWindowHeight( ) - ts.y ) / 2 - 2 }, ImGui::GetColorU32( ImGuiCol_Text ) );
+                ImGui::GetWindowDrawList( )->AddText( font( 3 ), font( 3 )->FontSize, { ImGui::GetWindowPos( ).x + ( ImGui::GetWindowWidth( ) - ts.x ) / 2, ImGui::GetWindowPos( ).y + ( ImGui::GetWindowHeight( ) - ts.y ) / 2 - 2 }, ImGui::GetColorU32( ImGuiCol_Text ), logo );
             }
             ImGui::EndChild( );
 
