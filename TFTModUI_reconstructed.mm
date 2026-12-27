@@ -164,11 +164,7 @@
 
     // Drive ImGui/weave rendering (throttled; paused while hidden to avoid CPU kill)
     CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tickImGui:)];
-    if (@available(iOS 15.0, *)) {
-        link.preferredFrameRateRange = CAFrameRateRangeMake(10, 20, 15);
-    } else {
-        link.preferredFramesPerSecond = 15;
-    }
+    link.preferredFramesPerSecond = 15; // iOS 10+; avoids SDK 13.3 missing CAFrameRateRange
     link.paused = YES;
     [link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
     self.imguiDisplayLink = link;
