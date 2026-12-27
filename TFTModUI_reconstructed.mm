@@ -31,6 +31,8 @@
 #import <OpenGLES/EAGL.h>
 #import <OpenGLES/ES2/gl.h>
 #import <OpenGLES/ES2/glext.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
 #import "imgui_impl_ios.h"
 #import "imgui_impl_opengles2.h"
 #import "menu.h"
@@ -57,8 +59,40 @@
 
 #pragma mark - ImGui OpenGL ES surface (CAEAGLLayer)
 
+// Resolve EAGLContext at runtime via objc_getClass so the dylib does not carry a
+// two-level _OBJC_CLASS_$_EAGLContext bind (the 13.3 SDK TBD causes ld64.lld to
+// bind that symbol to UIKit, which does not export it on iOS 27).
+static Class TFTModEAGLContextClass(void) {
+    static Class cls = Nil;
+    if (!cls) cls = objc_getClass("EAGLContext");
+    return cls;
+}
+
+static id TFTModEAGLContextCreate(void) {
+    Class cls = TFTModEAGLContextClass();
+    if (!cls) return nil;
+    id ctx = [cls alloc];
+    return ((id (*)(id, SEL, NSUInteger))objc_msgSend)(ctx, @selector(initWithAPI:), (NSUInteger)kEAGLRenderingAPIOpenGLES2);
+}
+
+static void TFTModEAGLSetCurrent(id ctx) {
+    Class cls = TFTModEAGLContextClass();
+    if (!cls || !ctx) return;
+    ((void (*)(id, SEL, id))objc_msgSend)(cls, @selector(setCurrentContext:), ctx);
+}
+
+static BOOL TFTModEAGLRenderbufferStorage(id ctx, GLenum target, id layer) {
+    if (!ctx || !layer) return NO;
+    return ((BOOL (*)(id, SEL, GLenum, id))objc_msgSend)(ctx, @selector(renderbufferStorage:fromDrawable:), target, layer);
+}
+
+static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
+    if (!ctx) return NO;
+    return ((BOOL (*)(id, SEL, GLenum))objc_msgSend)(ctx, @selector(presentRenderbuffer:), target);
+}
+
 @interface TFTModImGuiEAGLView : UIView
-@property (nonatomic, readonly) EAGLContext *context;
+@property (nonatomic, readonly) id context;
 @property (nonatomic, readonly) GLuint pixelWidth;
 @property (nonatomic, readonly) GLuint pixelHeight;
 - (void)makeCurrent;
@@ -66,7 +100,7 @@
 @end
 
 @implementation TFTModImGuiEAGLView {
-    EAGLContext *_context;
+    id _context;
     GLuint _framebuffer;
     GLuint _renderbuffer;
     GLuint _pixelWidth;
@@ -86,9 +120,9 @@
             kEAGLDrawablePropertyRetainedBacking : @NO,
             kEAGLDrawablePropertyColorFormat : kEAGLColorFormatRGBA8
         };
-        _context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2];
+        _context = TFTModEAGLContextCreate();
         if (_context) {
-            [EAGLContext setCurrentContext:_context];
+            TFTModEAGLSetCurrent(_context);
             glGenFramebuffers(1, &_framebuffer);
             glGenRenderbuffers(1, &_renderbuffer);
             [self resize];
@@ -101,14 +135,14 @@
 
 - (void)resize {
     if (!_context) return;
-    [EAGLContext setCurrentContext:_context];
+    TFTModEAGLSetCurrent(_context);
     CGSize sz = self.bounds.size;
     if (sz.width <= 0 || sz.height <= 0) return;
     if (sz.width == _lastLayerSize.width && sz.height == _lastLayerSize.height) return;
     _lastLayerSize = sz;
     glBindFramebuffer(GL_FRAMEBUFFER, _framebuffer);
     glBindRenderbuffer(GL_RENDERBUFFER, _renderbuffer);
-    [_context renderbufferStorage:GL_RENDERBUFFER fromDrawable:(CAEAGLLayer *)self.layer];
+    TFTModEAGLRenderbufferStorage(_context, GL_RENDERBUFFER, self.layer);
     glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH, (GLint *)&_pixelWidth);
     glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT, (GLint *)&_pixelHeight);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, _renderbuffer);
@@ -116,14 +150,14 @@
 
 - (void)makeCurrent {
     if (!_context) return;
-    [EAGLContext setCurrentContext:_context];
+    TFTModEAGLSetCurrent(_context);
     [self resize];
 }
 
 - (void)present {
     if (!_context) return;
     glBindRenderbuffer(GL_RENDERBUFFER, _renderbuffer);
-    [_context presentRenderbuffer:GL_RENDERBUFFER];
+    TFTModEAGLPresentRenderbuffer(_context, GL_RENDERBUFFER);
 }
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
