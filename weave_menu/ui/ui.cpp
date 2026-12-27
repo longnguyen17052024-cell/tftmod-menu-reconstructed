@@ -205,7 +205,6 @@ bool ui::color( const char* name, float col[4], bool alpha ) {
 #include <functional>
 #include <exception>
 namespace std { namespace __1 {
-bad_function_call::bad_function_call() noexcept {}
 bad_function_call::~bad_function_call() noexcept = default;
 const char* bad_function_call::what() const noexcept { return "bad_function_call"; }
 } }
