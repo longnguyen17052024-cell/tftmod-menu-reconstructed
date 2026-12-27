@@ -162,9 +162,16 @@
     self.panel.userInteractionEnabled = NO;
     self.panel.hidden = YES;
 
-    // Drive ImGui/weave rendering
+    // Drive ImGui/weave rendering (throttled; paused while hidden to avoid CPU kill)
     CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tickImGui:)];
+    if (@available(iOS 15.0, *)) {
+        link.preferredFrameRateRange = CAFrameRateRangeMake(10, 20, 15);
+    } else {
+        link.preferredFramesPerSecond = 15;
+    }
+    link.paused = YES;
     [link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    self.imguiDisplayLink = link;
 
     [self setStatus:@"San sang - Mode: Assist" ok:YES];
 }
@@ -192,10 +199,12 @@
     if (show) {
         // placePanelNearIcon (seen)
         self.panel.hidden = NO;
-        self.icon.hidden = YES;
+        self.icon.hidden = NO;
+        self.imguiDisplayLink.paused = NO;
     } else {
         self.panel.hidden = YES;
         self.icon.hidden = NO;
+        self.imguiDisplayLink.paused = YES;
     }
     // Original had special case for Media tab (index 4 pre-removal) to ensure WKWebView.
     // Media removed => no special case.
@@ -717,7 +726,7 @@
 }
 
 - (void)renderImGuiFrame {
-    if (self.panel.hidden) return;
+    if (self.panel.hidden) { self.imguiDisplayLink.paused = YES; return; }
     if (!ImGui::GetCurrentContext()) return;
 
     ImGui_ImplIOS_NewFrame();
