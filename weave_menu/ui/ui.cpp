@@ -199,3 +199,10 @@ bool ui::color( const char* name, float col[4], bool alpha ) {
 
 	return value_changed;
 }
+
+// The iPhoneOS13.3.sdk libc++.tbd omits std::bad_function_call symbols.
+// Provide the key-function definition locally so strict two-level linking succeeds.
+#include <functional>
+namespace std { namespace __1 {
+bad_function_call::~bad_function_call() noexcept = default;
+} }
