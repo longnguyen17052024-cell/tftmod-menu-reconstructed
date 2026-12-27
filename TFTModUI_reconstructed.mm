@@ -163,11 +163,13 @@
     self.panel.hidden = YES;
 
     // Drive ImGui/weave rendering (throttled; paused while hidden to avoid CPU kill)
-    CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tickImGui:)];
-    link.preferredFramesPerSecond = 15; // iOS 10+; avoids SDK 13.3 missing CAFrameRateRange
-    link.paused = YES;
-    [link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
-    self.imguiDisplayLink = link;
+    // Use NSTimer (Foundation) instead of CADisplayLink to avoid dyld symbol issues.
+    self.imguiTimer = [NSTimer scheduledTimerWithTimeInterval:(1.0 / 15.0)
+                                                       target:self
+                                                     selector:@selector(tickImGui:)
+                                                     userInfo:nil
+                                                      repeats:YES];
+    self.imguiTimer.fireDate = [NSDate distantFuture]; // paused until menu shown
 
     [self setStatus:@"San sang - Mode: Assist" ok:YES];
 }
@@ -196,11 +198,11 @@
         // placePanelNearIcon (seen)
         self.panel.hidden = NO;
         self.icon.hidden = NO;
-        self.imguiDisplayLink.paused = NO;
+        self.imguiTimer.fireDate = [NSDate date];
     } else {
         self.panel.hidden = YES;
         self.icon.hidden = NO;
-        self.imguiDisplayLink.paused = YES;
+        self.imguiTimer.fireDate = [NSDate distantFuture];
     }
     // Original had special case for Media tab (index 4 pre-removal) to ensure WKWebView.
     // Media removed => no special case.
@@ -716,13 +718,13 @@
     [self addLog:text color:self.statusLabel.textColor];
 }
 
-- (void)tickImGui:(CADisplayLink *)link {
-    (void)link;
+- (void)tickImGui:(NSTimer *)timer {
+    (void)timer;
     [self renderImGuiFrame];
 }
 
 - (void)renderImGuiFrame {
-    if (self.panel.hidden) { self.imguiDisplayLink.paused = YES; return; }
+    if (self.panel.hidden) { self.imguiTimer.fireDate = [NSDate distantFuture]; return; }
     if (!ImGui::GetCurrentContext()) return;
 
     ImGui_ImplIOS_NewFrame();
