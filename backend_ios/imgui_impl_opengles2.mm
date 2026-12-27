@@ -50,6 +50,14 @@ static GLuint CompileShader(GLenum type, const char* src) {
 }
 
 bool ImGui_ImplOpenGLES2_Init() {
+    // Always build the font atlas first, even if there is no GL context yet.
+    ImGuiIO& atlas_io = ImGui::GetIO();
+    if (!atlas_io.Fonts->IsBuilt()) {
+        unsigned char* atlas_pixels = NULL;
+        int atlas_w = 0, atlas_h = 0, atlas_bpp = 0;
+        atlas_io.Fonts->GetTexDataAsRGBA32(&atlas_pixels, &atlas_w, &atlas_h, &atlas_bpp);
+    }
+
     GLuint vs = CompileShader(GL_VERTEX_SHADER, g_vertex_shader_glsl);
     GLuint fs = CompileShader(GL_FRAGMENT_SHADER, g_fragment_shader_glsl);
     if (!vs || !fs) return false;
@@ -125,7 +133,11 @@ void ImGui_ImplOpenGLES2_RenderDrawData(ImDrawData* draw_data) {
     if (!g_Program || !draw_data) return;
     int fb_width  = (int)(draw_data->DisplaySize.x * draw_data->FramebufferScale.x);
     int fb_height = (int)(draw_data->DisplaySize.y * draw_data->FramebufferScale.y);
-    if (fb_width <= 0 || fb_height <= 0 || draw_data->TotalVtxCount == 0) return;
+    if (fb_width <= 0 || fb_height <= 0) return;
+    glViewport(0, 0, fb_width, fb_height);
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (draw_data->TotalVtxCount == 0) return;
 
     SetupRenderState(draw_data, fb_width, fb_height);
 

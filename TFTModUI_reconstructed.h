@@ -65,6 +65,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, strong) UIButton *btnLevel;
 
 @property(nonatomic, strong) NSTimer *imguiTimer;
+@property(nonatomic, strong) UIView *glView;
+@property(nonatomic, assign) BOOL glReady;
 @property(nonatomic, strong) NSArray<UIButton *> *assistBtns; // 4 buttons, tags 0..3
 @property(nonatomic, strong) UISwitch *assistItemsSwitch;
 @property(nonatomic, strong) UISwitch *assistSellSwitch;

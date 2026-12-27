@@ -59,20 +59,26 @@ bool ImGui_ImplIOS_Init(UIWindow *window) {
     return s_NativeView != nil;
 }
 
+void ImGui_ImplIOS_SetNativeView(UIView *view) {
+    s_NativeView = view;
+}
+
 void ImGui_ImplIOS_Shutdown() {
     s_Window = nil;
     s_NativeView = nil;
 }
 
 void ImGui_ImplIOS_NewFrame() {
-    // ImGui new frame setup
     ImGuiIO& io = ImGui::GetIO();
-    // Store display size from native view
-    if (s_NativeView) {
-        CGRect bounds = s_NativeView.bounds;
-        io.DisplaySize = ImVec2(bounds.size.width, bounds.size.height);
-        io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
-    }
+    CGRect bounds = s_NativeView ? s_NativeView.bounds : [UIScreen mainScreen].bounds;
+    if (bounds.size.width <= 0 || bounds.size.height <= 0)
+        bounds = [UIScreen mainScreen].bounds;
+    io.DisplaySize = ImVec2(bounds.size.width, bounds.size.height);
+    CGFloat scale = s_NativeView ? s_NativeView.contentScaleFactor : [UIScreen mainScreen].scale;
+    io.DisplayFramebufferScale = ImVec2(scale > 0 ? (float)scale : 1.0f, scale > 0 ? (float)scale : 1.0f);
+    if (io.DeltaTime <= 0.0f) io.DeltaTime = 1.0f / 15.0f;
+    // Never let NewFrame() abort on an unbuilt font atlas
+    if (!io.Fonts->IsBuilt()) io.Fonts->Build();
     ImGui::NewFrame();
 }
 

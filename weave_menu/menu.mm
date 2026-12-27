@@ -19,6 +19,7 @@ static ImGuiIO& io( ) { return ImGui::GetIO( ); }
 namespace weave_menu {
 
 static bool s_initialized = false;
+static ImRect s_window_rect;
 
 void initialize( ) {
     ImGui::StyleColorsDark( );
@@ -98,6 +99,7 @@ void render( ) {
     ImGui::SetNextWindowPos( { ( ds.x - w ) / 2, ( ds.y - h ) / 2 }, ImGuiCond_FirstUseEver );
     // Movable on iPhone (no NoMove); keep weave look (no OS title bar/background)
     ImGui::Begin( "weave", 0, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground );
+    s_window_rect = ImRect( ImGui::GetWindowPos( ), ImGui::GetWindowPos( ) + ImGui::GetWindowSize( ) );
     {
         // ---- nav sidebar ----
         ImGui::BeginChild( "nav", { 176, ImGui::GetWindowHeight( ) }, 0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar );
@@ -110,6 +112,14 @@ void render( ) {
                 const char* logo = "TFT MOD";
                 ImVec2 ts = ImGui::CalcTextSize( logo, 0, 1 );
                 ImGui::GetWindowDrawList( )->AddText( font( 3 ), font( 3 )->FontSize, { ImGui::GetWindowPos( ).x + ( ImGui::GetWindowWidth( ) - ts.x ) / 2, ImGui::GetWindowPos( ).y + ( ImGui::GetWindowHeight( ) - ts.y ) / 2 - 2 }, ImGui::GetColorU32( ImGuiCol_Text ), logo );
+                // Drag handle over the brand bar (NoTitleBar removes the default move region)
+                ImGui::SetCursorPos( { 0, 0 } );
+                ImGui::InvisibleButton( "##weave_drag", { ImGui::GetWindowWidth( ), 42 } );
+                if ( ImGui::IsItemActive( ) ) {
+                    ImVec2 p = ImGui::GetWindowPos( );
+                    ImVec2 d = io( ).MouseDelta;
+                    ImGui::SetWindowPos( { p.x + d.x, p.y + d.y } );
+                }
             }
             ImGui::EndChild( );
 
@@ -170,6 +180,10 @@ void render( ) {
     ImGui::End( );
 
     ui::handle_anims( );
+}
+
+bool is_point_in_window( float x, float y ) {
+    return s_window_rect.Contains( ImVec2( x, y ) );
 }
 
 static void draw_assist_settings() {

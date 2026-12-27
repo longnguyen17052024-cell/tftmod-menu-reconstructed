@@ -27,6 +27,10 @@
 
 #import "TFTModUI_reconstructed.h"
 #import <QuartzCore/QuartzCore.h>
+#import <QuartzCore/CAEAGLLayer.h>
+#import <OpenGLES/EAGL.h>
+#import <OpenGLES/ES2/gl.h>
+#import <OpenGLES/ES2/glext.h>
 #import "imgui_impl_ios.h"
 #import "imgui_impl_opengles2.h"
 #import "menu.h"
@@ -48,6 +52,99 @@
     // so touches fall through to the game except on our controls.
     return hit;
 }
+@end
+
+
+#pragma mark - ImGui OpenGL ES surface (CAEAGLLayer)
+
+@interface TFTModImGuiEAGLView : UIView
+@property (nonatomic, readonly) EAGLContext *context;
+@property (nonatomic, readonly) GLuint pixelWidth;
+@property (nonatomic, readonly) GLuint pixelHeight;
+- (void)makeCurrent;
+- (void)present;
+@end
+
+@implementation TFTModImGuiEAGLView {
+    EAGLContext *_context;
+    GLuint _framebuffer;
+    GLuint _renderbuffer;
+    GLuint _pixelWidth;
+    GLuint _pixelHeight;
+    CGSize _lastLayerSize;
+}
+
++ (Class)layerClass { return [CAEAGLLayer class]; }
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.contentScaleFactor = [UIScreen mainScreen].scale;
+        self.backgroundColor = UIColor.clearColor;
+        CAEAGLLayer *layer = (CAEAGLLayer *)self.layer;
+        layer.opaque = NO;
+        layer.drawableProperties = @{
+            kEAGLDrawablePropertyRetainedBacking : @NO,
+            kEAGLDrawablePropertyColorFormat : kEAGLColorFormatRGBA8
+        };
+        _context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2];
+        if (_context) {
+            [EAGLContext setCurrentContext:_context];
+            glGenFramebuffers(1, &_framebuffer);
+            glGenRenderbuffers(1, &_renderbuffer);
+            [self resize];
+        } else {
+            NSLog(@"[TFTMod] EAGLContext init failed");
+        }
+    }
+    return self;
+}
+
+- (void)resize {
+    if (!_context) return;
+    [EAGLContext setCurrentContext:_context];
+    CGSize sz = self.bounds.size;
+    if (sz.width <= 0 || sz.height <= 0) return;
+    if (sz.width == _lastLayerSize.width && sz.height == _lastLayerSize.height) return;
+    _lastLayerSize = sz;
+    glBindFramebuffer(GL_FRAMEBUFFER, _framebuffer);
+    glBindRenderbuffer(GL_RENDERBUFFER, _renderbuffer);
+    [_context renderbufferStorage:GL_RENDERBUFFER fromDrawable:(CAEAGLLayer *)self.layer];
+    glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH, (GLint *)&_pixelWidth);
+    glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT, (GLint *)&_pixelHeight);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, _renderbuffer);
+}
+
+- (void)makeCurrent {
+    if (!_context) return;
+    [EAGLContext setCurrentContext:_context];
+    [self resize];
+}
+
+- (void)present {
+    if (!_context) return;
+    glBindRenderbuffer(GL_RENDERBUFFER, _renderbuffer);
+    [_context presentRenderbuffer:GL_RENDERBUFFER];
+}
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    // Only consume touches inside the ImGui weave window; game gets everything else.
+    if (!weave_menu::is_point_in_window((float)point.x, (float)point.y)) return nil;
+    return self;
+}
+
+- (void)updateMouse:(NSSet<UITouch *> *)touches down:(BOOL)down {
+    UITouch *t = [touches anyObject];
+    if (!t) return;
+    CGPoint p = [t locationInView:self];
+    ImGuiIO &io = ImGui::GetIO();
+    io.MousePos = ImVec2((float)p.x, (float)p.y);
+    io.MouseDown[0] = down ? true : false;
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self updateMouse:touches down:YES]; }
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self updateMouse:touches down:YES]; }
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self updateMouse:touches down:NO]; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self updateMouse:touches down:NO]; }
+
 @end
 
 #pragma mark - Stub model/fetch classes (names seen in binary)
@@ -148,11 +245,26 @@
     // weave-style menu fonts/style
     weave_menu::initialize();
 
-    // Initialize ImGui iOS platform backend
-    ImGui_ImplIOS_Init(self.window);
+    // Build the font atlas explicitly (must succeed even if GL init fails)
+    if (!io.Fonts->IsBuilt()) {
+        unsigned char* px = NULL; int w = 0, h = 0, bpp = 0;
+        io.Fonts->GetTexDataAsRGBA32(&px, &w, &h, &bpp);
+        io.Fonts->SetTexID((ImTextureID)(intptr_t)1);
+    }
 
-    // Initialize ImGui OpenGL ES 2.0 renderer backend
-    ImGui_ImplOpenGLES2_Init();
+    // EAGL render surface inside our overlay root
+    TFTModImGuiEAGLView *glView = [[TFTModImGuiEAGLView alloc] initWithFrame:bounds];
+    glView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.root insertSubview:glView atIndex:0];
+    self.glView = glView;
+
+    // Initialize ImGui iOS platform backend with the EAGL view
+    ImGui_ImplIOS_Init(self.window);
+    ImGui_ImplIOS_SetNativeView(glView);
+
+    // Initialize GLES2 renderer with a valid EAGL context
+    [glView makeCurrent];
+    self.glReady = ImGui_ImplOpenGLES2_Init();
 
     // register weave pages (TFTMod settings)
     weave_menu::register_pages();
@@ -726,11 +838,16 @@
 - (void)renderImGuiFrame {
     if (self.panel.hidden) { self.imguiTimer.fireDate = [NSDate distantFuture]; return; }
     if (!ImGui::GetCurrentContext()) return;
+    if (!self.glReady) return;
+
+    TFTModImGuiEAGLView *glView = (TFTModImGuiEAGLView *)self.glView;
+    [glView makeCurrent];
 
     ImGui_ImplIOS_NewFrame();
     weave_menu::render();
     ImGui::Render();
     ImGui_ImplOpenGLES2_RenderDrawLists(ImGui::GetDrawData());
+    [glView present];
 }
 - (void)addLog:(NSString *)line color:(UIColor *)color {
     if (!line) return;

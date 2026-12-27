@@ -10,6 +10,8 @@
 
 // Setup ImGui for iOS - uses UIWindow pointer
 bool        ImGui_ImplIOS_Init(UIWindow *window);
+// Set the native UIView used for DisplaySize / framebuffer scale (e.g. EAGL view)
+void        ImGui_ImplIOS_SetNativeView(UIView *view);
 // Cleanup ImGui for iOS
 void        ImGui_ImplIOS_Shutdown();
 // New frame for ImGui iOS
