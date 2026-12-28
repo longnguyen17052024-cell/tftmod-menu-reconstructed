@@ -1,14 +1,19 @@
 #include "ui.hpp"
 
 void ui::handle_anims( ) {
-    anim = ImLerp( anim, anim_dst, 21.f * ImGui::GetIO( ).DeltaTime );
+    // Exponential smoothing is frame-rate independent and never overshoots
+    // (a raw speed*DeltaTime factor > 1 causes flicker/stalls on slow frames).
+    const float t = 1.f - expf( -18.f * ImGui::GetIO( ).DeltaTime );
+    anim = ImLerp( anim, anim_dst, t );
     if ( abs( anim - anim_dst ) < 0.01f ) {
+        anim = anim_dst;
         anim_dst = 1.f;
         cur_tab = next_tab;
     }
 
-    content_anim = ImLerp( content_anim, content_anim_dst, 21.f * ImGui::GetIO( ).DeltaTime );
+    content_anim = ImLerp( content_anim, content_anim_dst, t );
     if ( abs( content_anim - content_anim_dst ) < 0.01f ) {
+        content_anim = content_anim_dst;
         content_anim_dst = 1.f;
         tabs[cur_tab].cur_subtab = tabs[cur_tab].next_subtab;
     }

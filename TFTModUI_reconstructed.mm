@@ -140,12 +140,14 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
 - (void)present;
 - (void)clearSurface;
 - (void)restorePreviousContext;
+- (BOOL)consumePendingRelease;
 @end
 
 @implementation TFTModImGuiEAGLView {
     id _context;
     id _savedPrevContext;
     BOOL _hasSavedPrev;
+    BOOL _pendingRelease;
     GLuint _framebuffer;
     GLuint _renderbuffer;
     GLuint _pixelWidth;
@@ -236,14 +238,28 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     return self;
 }
 
+- (BOOL)consumePendingRelease {
+    if (!_pendingRelease) return NO;
+    _pendingRelease = NO;
+    ImGui::GetIO().MouseDown[0] = true;
+    return YES;
+}
+
 - (void)updateMouse:(NSSet<UITouch *> *)touches down:(BOOL)down {
     UITouch *t = [touches anyObject];
     if (!t) return;
     CGPoint p = [t locationInView:self];
     ImGuiIO &io = ImGui::GetIO();
     io.MousePos = ImVec2((float)p.x, (float)p.y);
-    io.MouseDown[0] = down ? true : false;
-    if (!down) io.MouseClicked[0] = false;
+    if (down) {
+        io.MouseDown[0] = true;
+        _pendingRelease = NO;
+    } else {
+        // Short taps can start and end between two render frames. Latch one
+        // MouseDown frame so ImGui still registers the click.
+        if (!io.MouseDown[0]) _pendingRelease = YES;
+        else io.MouseDown[0] = false;
+    }
 }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self updateMouse:touches down:YES]; }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self updateMouse:touches down:YES]; }
@@ -332,6 +348,7 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     self.root = vc.view;
     self.window.rootViewController = vc;
 
+    self.floatCompact = [NSUserDefaults.standardUserDefaults boolForKey:@"tftmod.v3.floatCompact"];
     [self buildIconIn:self.root at:CGPointMake(28, 90)];
     [self buildFloatBarIn:self.root];
     [self buildPanelIn:self.root];
@@ -381,9 +398,9 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     self.panel.hidden = YES;
     weave_menu::set_visible(false);
 
-    // Drive ImGui/weave rendering (throttled; paused while hidden to avoid CPU kill)
+    // Drive ImGui/weave rendering (paused while hidden to avoid CPU kill)
     // Use NSTimer (Foundation) instead of CADisplayLink to avoid dyld symbol issues.
-    self.imguiTimer = [NSTimer scheduledTimerWithTimeInterval:(1.0 / 15.0)
+    self.imguiTimer = [NSTimer scheduledTimerWithTimeInterval:(1.0 / 30.0)
                                                        target:self
                                                      selector:@selector(tickImGui:)
                                                      userInfo:nil
@@ -436,7 +453,6 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     BOOL show = self.panel.hidden;
     ImGuiIO &io = ImGui::GetIO();
     io.MouseDown[0] = false;
-    io.MouseClicked[0] = false;
     if (show) {
         // placePanelNearIcon (seen)
         self.panel.hidden = NO;
@@ -473,14 +489,15 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     [bar addSubview:dot];
     self.floatDot = dot;
 
+    self.floatAssistBtn  = [self floatButton:@"Assist"  action:@selector(onFloatAssist)];
     self.floatSuggestBtn = [self floatButton:@"Suggest" action:@selector(onFloatSuggest)];
     self.floatRollBtn    = [self floatButton:@"Roll"    action:@selector(onFloatRoll)];
     self.floatLvlBtn     = [self floatButton:@"Lvl"     action:@selector(onFloatLevel)];
     self.floatMenuBtn    = [self floatButton:@"Menu"    action:@selector(togglePanel)];
-    self.floatFoldBtn    = [self floatButton:@"^"       action:@selector(onFloatFold)];
+    self.floatFoldBtn    = [self floatButton:@">"       action:@selector(onFloatFold)];
     // REMOVED: floatAutoBtn / onFloatToggleAuto (auto feature removed)
 
-    for (UIButton *b in @[self.floatSuggestBtn, self.floatRollBtn, self.floatLvlBtn, self.floatMenuBtn, self.floatFoldBtn]) {
+    for (UIButton *b in @[self.floatAssistBtn, self.floatSuggestBtn, self.floatRollBtn, self.floatLvlBtn, self.floatMenuBtn, self.floatFoldBtn]) {
         [bar addSubview:b];
     }
     [self layoutFloatBar];
@@ -527,20 +544,50 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
 }
 
 - (void)layoutFloatBar {
-    // Original uses tftmod.v3.floatCompact; here simplified.
-    CGFloat x = 24;
-    for (UIButton *b in @[self.floatSuggestBtn, self.floatRollBtn, self.floatLvlBtn, self.floatMenuBtn, self.floatFoldBtn]) {
-        b.frame = CGRectMake(x, 8, b.bounds.size.width, 28);
-        x = CGRectGetMaxX(b.frame) + 6;
+    BOOL compact = self.floatCompact;
+    self.floatDot.hidden = compact;
+    self.floatSuggestBtn.hidden = compact;
+    self.floatRollBtn.hidden = compact;
+    self.floatLvlBtn.hidden = compact;
+    self.floatMenuBtn.hidden = compact;
+    self.floatFoldBtn.hidden = compact;
+    [self.floatFoldBtn setTitle:@">" forState:UIControlStateNormal];
+
+    CGFloat x = compact ? 8.f : 24.f;
+    NSArray<UIButton *> *visible = compact
+        ? @[self.floatAssistBtn]
+        : @[self.floatAssistBtn, self.floatSuggestBtn, self.floatRollBtn, self.floatLvlBtn, self.floatMenuBtn, self.floatFoldBtn];
+    for (UIButton *b in visible) {
+        [b sizeToFit];
+        b.frame = CGRectMake(x, 8, b.bounds.size.width + 16.f, 28);
+        x = CGRectGetMaxX(b.frame) + 6.f;
     }
     CGRect f = self.floatBar.frame;
-    f.size.width = x + 8;
+    // Keep the bar anchored on the left edge so collapsing doesn't shift its origin
+    f.size.width = x - 6.f + (compact ? 8.f : 2.f);
     f.size.height = 44;
     self.floatBar.frame = f;
 }
 
 - (void)syncFloatBar { [self layoutFloatBar]; }
-- (void)onFloatFold { /* original toggles compact mode (tftmod.v3.floatCompact) */ [self layoutFloatBar]; }
+
+- (void)onFloatFold {
+    self.floatCompact = YES;
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"tftmod.v3.floatCompact"];
+    [NSUserDefaults.standardUserDefaults synchronize];
+    [self layoutFloatBar];
+}
+
+- (void)onFloatAssist {
+    if (self.floatCompact) {
+        self.floatCompact = NO;
+        [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"tftmod.v3.floatCompact"];
+        [NSUserDefaults.standardUserDefaults synchronize];
+        [self layoutFloatBar];
+    }
+    if (self.panel.hidden) [self togglePanel];
+    weave_menu::select_tab(0);
+}
 - (void)onFloatSuggest { [self setStatus:@"Suggest / hint refreshed" ok:YES]; /* renderHint */ }
 - (void)onFloatRoll { [self manualReq:@"roll"]; }
 - (void)onFloatLevel { [self manualReq:@"level"]; }
@@ -1014,7 +1061,9 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     TFTModImGuiEAGLView *glView = (TFTModImGuiEAGLView *)self.glView;
     [glView makeCurrent];
 
+    BOOL pendingRelease = [glView consumePendingRelease];
     ImGui_ImplIOS_NewFrame();
+    if (pendingRelease) ImGui::GetIO().MouseDown[0] = false;
     weave_menu::render();
     ImGui::Render();
     ImGui_ImplOpenGLES2_RenderDrawLists(ImGui::GetDrawData());

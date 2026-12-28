@@ -185,6 +185,16 @@ void render( ) {
 
 void set_visible( bool v ) { s_menu_visible = v; }
 
+void select_tab( int idx ) {
+    if ( idx < 0 || idx >= (int)ui::tabs.size( ) ) return;
+    ui::cur_tab = idx;
+    ui::next_tab = idx;
+    ui::anim = 1.f;
+    ui::anim_dst = 1.f;
+    ui::content_anim = 1.f;
+    ui::content_anim_dst = 1.f;
+}
+
 bool is_point_in_window( float x, float y ) {
     return s_menu_visible && s_window_rect.Contains( ImVec2( x, y ) );
 }

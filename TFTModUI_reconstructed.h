@@ -27,11 +27,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, strong) UIButton *icon;
 @property(nonatomic, strong) UIView *floatBar;
 @property(nonatomic, strong) UIView *floatDot;
+@property(nonatomic, strong) UIButton *floatAssistBtn;
 @property(nonatomic, strong) UIButton *floatSuggestBtn;
 @property(nonatomic, strong) UIButton *floatRollBtn;
 @property(nonatomic, strong) UIButton *floatLvlBtn;
 @property(nonatomic, strong) UIButton *floatMenuBtn;
 @property(nonatomic, strong) UIButton *floatFoldBtn;
+@property(nonatomic, assign) BOOL floatCompact;
 @property(nonatomic, strong) CAGradientLayer *floatGrad;
 
 // Panel / header

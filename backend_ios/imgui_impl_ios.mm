@@ -2,6 +2,7 @@
 #import "imgui_impl_opengles2.h"
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
+#import <CoreFoundation/CoreFoundation.h>
 
 // OpenGL types
 #ifndef GL_DEPTH_TEST
@@ -76,7 +77,18 @@ void ImGui_ImplIOS_NewFrame() {
     io.DisplaySize = ImVec2(bounds.size.width, bounds.size.height);
     CGFloat scale = s_NativeView ? s_NativeView.contentScaleFactor : [UIScreen mainScreen].scale;
     io.DisplayFramebufferScale = ImVec2(scale > 0 ? (float)scale : 1.0f, scale > 0 ? (float)scale : 1.0f);
-    if (io.DeltaTime <= 0.0f) io.DeltaTime = 1.0f / 15.0f;
+    // Real elapsed time keeps animations smooth at any timer rate
+    static CFAbsoluteTime s_LastFrameTime = 0.0;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (s_LastFrameTime > 0.0) {
+        double dt = now - s_LastFrameTime;
+        if (dt < 1.0 / 240.0) dt = 1.0 / 240.0;
+        if (dt > 0.1) dt = 0.1;
+        io.DeltaTime = (float)dt;
+    } else {
+        io.DeltaTime = 1.0f / 30.0f;
+    }
+    s_LastFrameTime = now;
     // Never let NewFrame() abort on an unbuilt font atlas
     if (!io.Fonts->IsBuilt()) io.Fonts->Build();
     ImGui::NewFrame();

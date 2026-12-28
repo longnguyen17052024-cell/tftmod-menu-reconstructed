@@ -1,5 +1,6 @@
 #pragma once
 #include "imgui_internal.h"
+#include <math.h>
 #include <unordered_map>
 
 template < typename T >
@@ -19,7 +20,8 @@ inline T& anim_obj( const char* id, int seed, T arg ) {
 
 template < typename T >
 inline T animate( T v, T min, T max, bool state, float speed = 14.f ) {
-	return ImLerp( v, state ? max : min, speed * ImGui::GetIO( ).DeltaTime );
+    const float t = 1.f - expf( -speed * ImGui::GetIO( ).DeltaTime );
+    return ImLerp( v, state ? max : min, t );
 }
 
 inline ImColor col_anim( ImColor inactive, ImColor active, float anim ) {
