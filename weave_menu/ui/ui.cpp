@@ -158,29 +158,44 @@ void ui::drag_scroll_current_child( ) {
     ImGuiWindow* w = ImGui::GetCurrentWindow( );
     if ( !w ) return;
     const float max_scroll = w->ScrollMax.y;
-    if ( max_scroll <= 1.f ) return; // no extra content -> leave input for widgets
-
-    const ImGuiIO& io = ImGui::GetIO( );
-    if ( !ImGui::IsWindowHovered( ) || !io.MouseDown[0] ) return;
-
     const ImGuiID scroll_id = w->GetID( "##weave_drag_scroll" );
-    const bool implicit_move = GImGui->ActiveId == 0 ||
-                               GImGui->ActiveId == w->MoveId ||
-                               ( w->RootWindow && GImGui->ActiveId == w->RootWindow->MoveId );
-    // Never steal ActiveId on the touch-down frame: io.MouseDelta still carries
-    // the jump from the previous touch position, and widgets need that frame to
-    // register the tap. Only claim a scroll after a real vertical drag (>8pt)
-    // from the press point, and only when no widget owns the press.
+    ImGuiIO& io = ImGui::GetIO( );
+    ImGuiContext& g = *GImGui;
+
+    // Handle an ongoing drag before any hover/ActiveId gate: once we own
+    // ActiveId, IsWindowHovered() returns false (blocked by active item), which
+    // previously killed the scroll after a single frame.
+    if ( g.ActiveId == scroll_id ) {
+        if ( !io.MouseDown[0] ) {
+            ImGui::ClearActiveID( );
+            return;
+        }
+        // Content follows the finger: drag up to reveal lower content.
+        const float y = ImClamp( w->Scroll.y - io.MouseDelta.y, 0.f, max_scroll );
+        w->Scroll.y = y;
+        w->ScrollTarget.y = y;
+        ImGui::KeepAliveID( scroll_id );
+        return;
+    }
+
+    if ( max_scroll <= 1.f ) return; // no extra content -> leave input for widgets
+    if ( !io.MouseDown[0] || io.MouseDownDuration[0] <= 0.f ) return;
+    if ( g.HoveredWindow != w ) return; // scroll only the box under the finger
+    // Let ImGui's own scrollbar keep its drag.
+    if ( g.ActiveId == GetWindowScrollbarID( w, ImGuiAxis_Y ) ||
+         g.ActiveId == GetWindowScrollbarID( w, ImGuiAxis_X ) ) return;
+
+    // Never steal ActiveId on touch-down: io.MouseDelta still carries the jump
+    // from the previous touch position, and widgets need that frame for taps.
+    // Claim drag-scroll only after a deliberate vertical drag (>= 10pt).
     const ImVec2 press_delta = io.MousePos - io.MouseClickedPos[0];
     const float dy = fabsf( press_delta.y );
-    if ( implicit_move && io.MouseDownDuration[0] > 0.f &&
-         dy >= 8.f && dy > fabsf( press_delta.x ) ) {
+    if ( dy >= 10.f && dy > fabsf( press_delta.x ) * 1.5f ) {
         ImGui::SetActiveID( scroll_id, w );
-    }
-    if ( GImGui->ActiveId == scroll_id ) {
-        // Content follows the finger: drag up to scroll down the box.
-        w->Scroll.y = ImClamp( w->Scroll.y - io.MouseDelta.y, 0.f, max_scroll );
-        w->ScrollTarget.y = w->Scroll.y;
+        ImGui::SetKeyOwner( ImGuiKey_MouseLeft, scroll_id );
+        const float y = ImClamp( w->Scroll.y - press_delta.y, 0.f, max_scroll );
+        w->Scroll.y = y;
+        w->ScrollTarget.y = y;
         ImGui::KeepAliveID( scroll_id );
     }
 }

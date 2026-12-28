@@ -103,6 +103,43 @@ static void top_bar_drag( const char* id ) {
     ImGui::SetCursorPos( { 0, 0 } );
 }
 
+// Drag on the left sidebar (Assist / Manual) moves the whole "weave" window.
+// A short tap still hits the tab buttons; only a >= 10pt drag claims the move.
+static void sidebar_drag( ImGuiWindow* nav ) {
+    if ( !nav ) return;
+    ImGuiContext& g = *GImGui;
+    ImGuiIO& gio = ImGui::GetIO( );
+    ImGuiWindow* cur = ImGui::GetCurrentWindow( );
+    const ImGuiID drag_id = cur->GetID( "##weave_sidebar_drag" );
+
+    if ( g.ActiveId == drag_id ) {
+        if ( !gio.MouseDown[0] ) {
+            ImGui::ClearActiveID( );
+            return;
+        }
+        ImGuiWindow* root = ImGui::FindWindowByName( "weave" );
+        if ( root ) {
+            ImGui::SetWindowPos( "weave", { root->Pos.x + gio.MouseDelta.x,
+                                            root->Pos.y + gio.MouseDelta.y } );
+        }
+        ImGui::KeepAliveID( drag_id );
+        return;
+    }
+
+    if ( !gio.MouseDown[0] || gio.MouseDownDuration[0] <= 0.f ) return;
+    const ImRect nav_rect( nav->Pos, nav->Pos + nav->Size );
+    if ( !nav_rect.Contains( gio.MouseClickedPos[0] ) ) return;
+    const ImVec2 pd = gio.MousePos - gio.MouseClickedPos[0];
+    if ( ImLengthSqr( pd ) < 100.f ) return; // 10pt drag threshold
+    ImGui::SetActiveID( drag_id, cur );
+    ImGui::SetKeyOwner( ImGuiKey_MouseLeft, drag_id );
+    ImGuiWindow* root = ImGui::FindWindowByName( "weave" );
+    if ( root ) {
+        ImGui::SetWindowPos( "weave", { root->Pos.x + pd.x, root->Pos.y + pd.y } );
+    }
+    ImGui::KeepAliveID( drag_id );
+}
+
 // ---- render( ) : the weave window ----
 void render( ) {
     if ( !s_initialized ) return;
@@ -122,6 +159,7 @@ void render( ) {
     {
         // ---- nav sidebar ----
         ImGui::BeginChild( "nav", { 176, ImGui::GetWindowHeight( ) }, 0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar );
+        ImGuiWindow* nav_window = ImGui::GetCurrentWindow( );
         {
             ImGui::BeginChild( "brand", { ImGui::GetWindowWidth( ), 42 }, 0, ImGuiWindowFlags_NoBackground );
             {
@@ -141,6 +179,7 @@ void render( ) {
             {
                 ImGui::GetWindowDrawList( )->AddRectFilled( ImGui::GetWindowPos( ), ImGui::GetWindowPos( ) + ImGui::GetWindowSize( ), ImGui::GetColorU32( ImGuiCol_WindowBg, 0.875f ), GImGui->Style.WindowRounding, ImDrawFlags_RoundCornersBottom );
                 ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing, { 1, 1 } );
+                sidebar_drag( nav_window );
                 ImGui::BeginGroup( );
                 for ( int i = 0; i < (int)ui::tabs.size( ); ++i ) ui::tab( i );
                 ImGui::EndGroup( );
