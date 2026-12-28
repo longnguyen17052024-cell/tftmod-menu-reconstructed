@@ -143,6 +143,7 @@ static void sidebar_drag( ImGuiWindow* nav ) {
 // ---- render( ) : the weave window ----
 void render( ) {
     if ( !s_initialized ) return;
+    ui::begin_scroll_boxes( );
 
     // scale for iPhone: shrink the 670x478 window to fit
     ImVec2 ds = io( ).DisplaySize;
@@ -224,7 +225,7 @@ void render( ) {
             ImGui::SetCursorPosY( 42 );
             ImGui::BeginChild( "content", ImGui::GetContentRegionAvail( ), 0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_AlwaysUseWindowPadding );
             {
-                ui::drag_scroll_current_child( );
+                ui::record_scroll_box( ImGui::GetCurrentWindow( )->OuterRectClipped, true );
                 ui::render_page( );
             }
             ImGui::EndChild( );
@@ -240,6 +241,10 @@ void render( ) {
 
     ui::handle_anims( );
 }
+
+bool touch_scroll_begin( float x, float y ) { return ui::touch_scroll_begin( x, y ); }
+bool touch_scroll_move( float x, float y ) { return ui::touch_scroll_move( x, y ); }
+bool touch_scroll_end( ) { return ui::touch_scroll_end( ); }
 
 void set_visible( bool v ) { s_menu_visible = v; }
 

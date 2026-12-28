@@ -62,8 +62,13 @@ namespace ui {
 
 	void begin_child( const char* name, ImVec2 size );
 	void end_child( );
-	// Touch-drag scrolling for the current child window when it has extra content.
-	void drag_scroll_current_child( );
+
+	// Touch drag-scroll for overflowing child boxes, driven by UIKit touches.
+	void begin_scroll_boxes( );
+	void record_scroll_box( const ImRect& hit_rect, bool exclude_scrollbar );
+	bool touch_scroll_begin( float x, float y );
+	bool touch_scroll_move( float x, float y );
+	bool touch_scroll_end( );
 
 	bool color( const char* name, float col[4], bool alpha = true );
 }

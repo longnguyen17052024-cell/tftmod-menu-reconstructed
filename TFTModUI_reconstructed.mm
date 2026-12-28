@@ -262,10 +262,39 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
         else io.MouseDown[0] = false;
     }
 }
-- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self updateMouse:touches down:YES]; }
-- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self updateMouse:touches down:YES]; }
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self updateMouse:touches down:NO]; }
-- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self updateMouse:touches down:NO]; }
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UITouch *t = [touches anyObject];
+    if (t) {
+        CGPoint p = [t locationInView:self];
+        weave_menu::touch_scroll_begin((float)p.x, (float)p.y);
+    }
+    [self updateMouse:touches down:YES];
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UITouch *t = [touches anyObject];
+    if (t) {
+        CGPoint p = [t locationInView:self];
+        // Drag-scroll consumes the move so widgets/sliders don't react.
+        if (weave_menu::touch_scroll_move((float)p.x, (float)p.y)) return;
+    }
+    [self updateMouse:touches down:YES];
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (weave_menu::touch_scroll_end()) {
+        ImGui::GetIO().MouseDown[0] = false;
+        _pendingRelease = NO; // suppress click after a drag-scroll
+        return;
+    }
+    [self updateMouse:touches down:NO];
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (weave_menu::touch_scroll_end()) {
+        ImGui::GetIO().MouseDown[0] = false;
+        _pendingRelease = NO;
+        return;
+    }
+    [self updateMouse:touches down:NO];
+}
 
 @end
 

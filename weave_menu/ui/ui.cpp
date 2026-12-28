@@ -154,54 +154,88 @@ void ui::subtab( int num, int tab_num ) {
     window->DrawList->AddText( bb.Min, obj.col, name, FindRenderedTextEnd( name ) );
 }
 
-void ui::drag_scroll_current_child( ) {
+// ---- Touch drag-scroll for overflowing child boxes ----
+// Driven by UIKit touch callbacks instead of ImGui ActiveID: widget presses,
+// sliders and ImGui's own scrollbars can all own ActiveID without blocking us.
+struct scroll_box_t {
+    ImGuiWindow* window;
+    ImRect hit_rect;
+    bool exclude_scrollbar;
+};
+static std::vector< scroll_box_t > s_scroll_boxes;
+static void* s_drag_box = nullptr;
+static ImVec2 s_drag_start, s_drag_last;
+static bool s_drag_active = false;
+
+void ui::begin_scroll_boxes( ) {
+    s_scroll_boxes.clear( );
+}
+
+void ui::record_scroll_box( const ImRect& hit_rect, bool exclude_scrollbar ) {
     ImGuiWindow* w = ImGui::GetCurrentWindow( );
+    if ( w ) s_scroll_boxes.push_back( { w, hit_rect, exclude_scrollbar } );
+}
+
+static void scroll_box_by( void* handle, float dy ) {
+    ImGuiWindow* w = (ImGuiWindow*)handle;
     if ( !w ) return;
-    const float max_scroll = w->ScrollMax.y;
-    const ImGuiID scroll_id = w->GetID( "##weave_drag_scroll" );
-    ImGuiIO& io = ImGui::GetIO( );
-    ImGuiContext& g = *GImGui;
+    // Content follows the finger: drag up (dy < 0) to reveal lower content.
+    const float y = ImClamp( w->Scroll.y - dy, 0.f, w->ScrollMax.y );
+    w->Scroll.y = y;
+    w->ScrollTarget.y = y;
+}
 
-    // Handle an ongoing drag before any hover/ActiveId gate: once we own
-    // ActiveId, IsWindowHovered() returns false (blocked by active item), which
-    // previously killed the scroll after a single frame.
-    if ( g.ActiveId == scroll_id ) {
-        if ( !io.MouseDown[0] ) {
-            ImGui::ClearActiveID( );
-            return;
-        }
-        // Content follows the finger: drag up to reveal lower content.
-        const float y = ImClamp( w->Scroll.y - io.MouseDelta.y, 0.f, max_scroll );
-        w->Scroll.y = y;
-        w->ScrollTarget.y = y;
-        ImGui::KeepAliveID( scroll_id );
-        return;
+bool ui::touch_scroll_begin( float x, float y ) {
+    s_drag_active = false;
+    s_drag_start = s_drag_last = ImVec2( x, y );
+    const ImVec2 p( x, y );
+    const float sb = ImGui::GetStyle( ).ScrollbarSize;
+    s_drag_box = nullptr;
+    // Last recorded = topmost box drawn.
+    for ( int i = (int)s_scroll_boxes.size( ) - 1; i >= 0; --i ) {
+        const scroll_box_t& b = s_scroll_boxes[i];
+        if ( !b.hit_rect.Contains( p ) ) continue;
+        if ( b.exclude_scrollbar && p.x >= b.hit_rect.Max.x - sb - 2.f ) continue; // ImGui scrollbar
+        if ( b.window->ScrollMax.y <= 1.f ) continue; // no extra content
+        s_drag_box = (void*)b.window;
+        break;
     }
+    return s_drag_box != nullptr;
+}
 
-    if ( max_scroll <= 1.f ) return; // no extra content -> leave input for widgets
-    if ( !io.MouseDown[0] || io.MouseDownDuration[0] <= 0.f ) return;
-    if ( g.HoveredWindow != w ) return; // scroll only the box under the finger
-    // Let ImGui's own scrollbar keep its drag.
-    if ( g.ActiveId == GetWindowScrollbarID( w, ImGuiAxis_Y ) ||
-         g.ActiveId == GetWindowScrollbarID( w, ImGuiAxis_X ) ) return;
-
-    // Never steal ActiveId on touch-down: io.MouseDelta still carries the jump
-    // from the previous touch position, and widgets need that frame for taps.
-    // Claim drag-scroll only after a deliberate vertical drag (>= 10pt).
-    const ImVec2 press_delta = io.MousePos - io.MouseClickedPos[0];
-    const float dy = fabsf( press_delta.y );
-    if ( dy >= 10.f && dy > fabsf( press_delta.x ) * 1.5f ) {
-        ImGui::SetActiveID( scroll_id, w );
-        ImGui::SetKeyOwner( ImGuiKey_MouseLeft, scroll_id );
-        const float y = ImClamp( w->Scroll.y - press_delta.y, 0.f, max_scroll );
-        w->Scroll.y = y;
-        w->ScrollTarget.y = y;
-        ImGui::KeepAliveID( scroll_id );
+bool ui::touch_scroll_move( float x, float y ) {
+    if ( !s_drag_box ) return false;
+    const ImVec2 p( x, y );
+    if ( !s_drag_active ) {
+        const ImVec2 d = p - s_drag_start;
+        if ( !( fabsf( d.y ) >= 8.f && fabsf( d.y ) > fabsf( d.x ) * 1.2f ) )
+            return false; // below drag threshold: normal ImGui touch handling
+        s_drag_active = true;
+        // Take input ownership away from any widget so it cannot activate.
+        ImGui::ClearActiveID( );
+        ImGui::SetKeyOwner( ImGuiKey_MouseLeft, 0 );
     }
+    scroll_box_by( s_drag_box, p.y - s_drag_last.y );
+    s_drag_last = p;
+    return true; // consumed: do not feed movement into ImGui
+}
+
+bool ui::touch_scroll_end( ) {
+    const bool dragged = s_drag_active;
+    if ( dragged ) {
+        ImGui::ClearActiveID( );
+        ImGui::SetKeyOwner( ImGuiKey_MouseLeft, 0 );
+        ImGui::GetIO( ).MouseDown[0] = false;
+    }
+    s_drag_box = nullptr;
+    s_drag_active = false;
+    return dragged;
 }
 
 void ui::begin_child( const char* name, ImVec2 size ) {
     ImGui::BeginChild( std::string( name ).append( "decor" ).c_str( ), CalcItemSize( size, ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, 0 ), 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse );
+    ImGuiWindow* decor = ImGui::GetCurrentWindow( );
+    ImRect decor_rect( decor->Pos, decor->Pos + decor->Size );
 	ImGui::GetWindowDrawList( )->AddRectFilled( ImGui::GetWindowPos( ), ImGui::GetWindowPos( ) + ImGui::GetWindowSize( ), ImGui::GetColorU32( ImGuiCol_ChildBg ), GImGui->Style.ChildRounding );
 
     if ( ImGui::CalcTextSize( name, 0, 1 ).x > 0 ) {
@@ -214,7 +248,10 @@ void ui::begin_child( const char* name, ImVec2 size ) {
     ImGui::PushStyleVar( ImGuiStyleVar_WindowPadding, { 13, 15 } );
     ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing, { 8, 14 } );
     ImGui::BeginChild( name, { -1, size.y == 0 ? size.y : -1 }, 0, ImGuiWindowFlags_AlwaysUseWindowPadding | ImGuiWindowFlags_NoBackground );
-    ui::drag_scroll_current_child( );
+    ImRect hit_rect = ImGui::GetCurrentWindow( )->OuterRectClipped;
+    hit_rect.Min.y = ImMin( hit_rect.Min.y, decor_rect.Min.y ); // include box header
+    hit_rect.Max.x = ImMax( hit_rect.Max.x, decor_rect.Max.x );
+    ui::record_scroll_box( hit_rect, true );
 }
 
 void ui::end_child( ) {
