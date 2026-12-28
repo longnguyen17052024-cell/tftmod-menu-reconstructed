@@ -170,7 +170,6 @@ void ui::drag_scroll_current_child( ) {
     // Start a drag-scroll only when no widget (button, slider, input) owns the press.
     if ( implicit_move && fabsf( io.MouseDelta.y ) > 0.01f ) {
         ImGui::SetActiveID( scroll_id, w );
-        GImGui->ActiveIdUsingNavDirKeys = false;
     }
     if ( GImGui->ActiveId == scroll_id ) {
         // Content follows the finger: drag up to scroll down the box.
