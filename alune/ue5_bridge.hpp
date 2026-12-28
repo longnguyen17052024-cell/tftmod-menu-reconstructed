@@ -14,6 +14,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -79,8 +80,8 @@ private:
     uint64_t data_ranges_[4][2] = {{0,0},{0,0},{0,0},{0,0}}; // __DATA / __DATA_CONST / __BSS vm,size
     int data_range_count_ = 0;
     std::unordered_map<uint64_t, std::string> ptr_name_;
-    std::unordered_map<std::string, uint64_t> obj_cache_; // class name -> last seen UObject
-    std::unordered_map<std::string, double> obj_cache_at_; // monotonic timestamp
+    std::map<std::string, uint64_t> obj_cache_;    // class name -> last seen UObject
+    std::map<std::string, double> obj_cache_at_;   // monotonic timestamp
     uint64_t obj_array_vm_ = 0;
     int per_chunk_ = 0;
     int obj_stride_ = 32;
