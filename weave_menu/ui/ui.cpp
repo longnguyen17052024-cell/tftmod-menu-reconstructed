@@ -167,8 +167,14 @@ void ui::drag_scroll_current_child( ) {
     const bool implicit_move = GImGui->ActiveId == 0 ||
                                GImGui->ActiveId == w->MoveId ||
                                ( w->RootWindow && GImGui->ActiveId == w->RootWindow->MoveId );
-    // Start a drag-scroll only when no widget (button, slider, input) owns the press.
-    if ( implicit_move && fabsf( io.MouseDelta.y ) > 0.01f ) {
+    // Never steal ActiveId on the touch-down frame: io.MouseDelta still carries
+    // the jump from the previous touch position, and widgets need that frame to
+    // register the tap. Only claim a scroll after a real vertical drag (>8pt)
+    // from the press point, and only when no widget owns the press.
+    const ImVec2 press_delta = io.MousePos - io.MouseClickedPos[0];
+    const float dy = fabsf( press_delta.y );
+    if ( implicit_move && io.MouseDownDuration[0] > 0.f &&
+         dy >= 8.f && dy > fabsf( press_delta.x ) ) {
         ImGui::SetActiveID( scroll_id, w );
     }
     if ( GImGui->ActiveId == scroll_id ) {
