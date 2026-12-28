@@ -12,6 +12,7 @@
 + (AluneIOSBridge *)shared;
 - (BOOL)sendTapAtLogicalX:(int)x720 y:(int)y720;
 - (NSString *)probeSummary;
+- (void)reprobe;
 - (BOOL)ue5Ready;
 - (BOOL)inGameDetected;
 @end
