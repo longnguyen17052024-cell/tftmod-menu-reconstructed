@@ -62,6 +62,8 @@ namespace ui {
 
 	void begin_child( const char* name, ImVec2 size );
 	void end_child( );
+	// Touch-drag scrolling for the current child window when it has extra content.
+	void drag_scroll_current_child( );
 
 	bool color( const char* name, float col[4], bool alpha = true );
 }

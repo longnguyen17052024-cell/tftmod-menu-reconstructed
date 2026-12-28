@@ -154,8 +154,34 @@ void ui::subtab( int num, int tab_num ) {
     window->DrawList->AddText( bb.Min, obj.col, name, FindRenderedTextEnd( name ) );
 }
 
+void ui::drag_scroll_current_child( ) {
+    ImGuiWindow* w = ImGui::GetCurrentWindow( );
+    if ( !w ) return;
+    const float max_scroll = w->ScrollMax.y;
+    if ( max_scroll <= 1.f ) return; // no extra content -> leave input for widgets
+
+    const ImGuiIO& io = ImGui::GetIO( );
+    if ( !ImGui::IsWindowHovered( ) || !io.MouseDown[0] ) return;
+
+    const ImGuiID scroll_id = w->GetID( "##weave_drag_scroll" );
+    const bool implicit_move = GImGui->ActiveId == 0 ||
+                               GImGui->ActiveId == w->MoveId ||
+                               ( w->RootWindow && GImGui->ActiveId == w->RootWindow->MoveId );
+    // Start a drag-scroll only when no widget (button, slider, input) owns the press.
+    if ( implicit_move && fabsf( io.MouseDelta.y ) > 0.01f ) {
+        ImGui::SetActiveID( scroll_id, w );
+        GImGui->ActiveIdUsingNavDirKeys = false;
+    }
+    if ( GImGui->ActiveId == scroll_id ) {
+        // Content follows the finger: drag up to scroll down the box.
+        w->Scroll.y = ImClamp( w->Scroll.y - io.MouseDelta.y, 0.f, max_scroll );
+        w->ScrollTarget.y = w->Scroll.y;
+        ImGui::KeepAliveID( scroll_id );
+    }
+}
+
 void ui::begin_child( const char* name, ImVec2 size ) {
-    ImGui::BeginChild( std::string( name ).append( "decor" ).c_str( ), CalcItemSize( size, ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, 0 ), 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground );
+    ImGui::BeginChild( std::string( name ).append( "decor" ).c_str( ), CalcItemSize( size, ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, 0 ), 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse );
 	ImGui::GetWindowDrawList( )->AddRectFilled( ImGui::GetWindowPos( ), ImGui::GetWindowPos( ) + ImGui::GetWindowSize( ), ImGui::GetColorU32( ImGuiCol_ChildBg ), GImGui->Style.ChildRounding );
 
     if ( ImGui::CalcTextSize( name, 0, 1 ).x > 0 ) {
@@ -168,6 +194,7 @@ void ui::begin_child( const char* name, ImVec2 size ) {
     ImGui::PushStyleVar( ImGuiStyleVar_WindowPadding, { 13, 15 } );
     ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing, { 8, 14 } );
     ImGui::BeginChild( name, { -1, size.y == 0 ? size.y : -1 }, 0, ImGuiWindowFlags_AlwaysUseWindowPadding | ImGuiWindowFlags_NoBackground );
+    ui::drag_scroll_current_child( );
 }
 
 void ui::end_child( ) {

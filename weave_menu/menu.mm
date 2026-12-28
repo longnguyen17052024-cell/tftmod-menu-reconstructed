@@ -88,6 +88,21 @@ static void save_bool( NSString* key, bool v ) {
     [NSUserDefaults.standardUserDefaults synchronize];
 }
 
+// Explicit move handle for a 42px top-bar section; moves the root "weave"
+// window (child SetWindowPos would move only the child).
+static void top_bar_drag( const char* id ) {
+    ImGui::SetCursorPos( { 0, 0 } );
+    ImGui::InvisibleButton( id, { ImGui::GetWindowWidth( ), 42 } );
+    if ( ImGui::IsItemActive( ) ) {
+        ImGuiWindow* root = ImGui::FindWindowByName( "weave" );
+        if ( root ) {
+            ImVec2 d = io( ).MouseDelta;
+            ImGui::SetWindowPos( "weave", { root->Pos.x + d.x, root->Pos.y + d.y } );
+        }
+    }
+    ImGui::SetCursorPos( { 0, 0 } );
+}
+
 // ---- render( ) : the weave window ----
 void render( ) {
     if ( !s_initialized ) return;
@@ -100,8 +115,9 @@ void render( ) {
 
     ImGui::SetNextWindowSize( ImVec2(w, h), ImGuiCond_FirstUseEver );
     ImGui::SetNextWindowPos( { ( ds.x - w ) / 2, ( ds.y - h ) / 2 }, ImGuiCond_FirstUseEver );
-    // Movable on iPhone (no NoMove); keep weave look (no OS title bar/background)
-    ImGui::Begin( "weave", 0, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground );
+    // NoMove disables ImGui's implicit drag-anywhere-to-move; the menu is moved
+    // only by the explicit top-bar handles below, so drags inside boxes scroll.
+    ImGui::Begin( "weave", 0, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove );
     s_window_rect = ImRect( ImGui::GetWindowPos( ), ImGui::GetWindowPos( ) + ImGui::GetWindowSize( ) );
     {
         // ---- nav sidebar ----
@@ -115,14 +131,8 @@ void render( ) {
                 const char* logo = "TFT MOD";
                 ImVec2 ts = ImGui::CalcTextSize( logo, 0, 1 );
                 ImGui::GetWindowDrawList( )->AddText( font( 3 ), font( 3 )->FontSize, { ImGui::GetWindowPos( ).x + ( ImGui::GetWindowWidth( ) - ts.x ) / 2, ImGui::GetWindowPos( ).y + ( ImGui::GetWindowHeight( ) - ts.y ) / 2 - 2 }, ImGui::GetColorU32( ImGuiCol_Text ), logo );
-                // Drag handle over the brand bar (NoTitleBar removes the default move region)
-                ImGui::SetCursorPos( { 0, 0 } );
-                ImGui::InvisibleButton( "##weave_drag", { ImGui::GetWindowWidth( ), 42 } );
-                if ( ImGui::IsItemActive( ) ) {
-                    ImVec2 p = ImGui::GetWindowPos( );
-                    ImVec2 d = io( ).MouseDelta;
-                    ImGui::SetWindowPos( { p.x + d.x, p.y + d.y } );
-                }
+                // Left half of the top bar: move handle only here.
+                top_bar_drag( "##weave_drag_brand" );
             }
             ImGui::EndChild( );
 
@@ -157,6 +167,8 @@ void render( ) {
         {
             ImGui::BeginChild( "main header", { ImGui::GetWindowWidth( ), 42 }, 0, ImGuiWindowFlags_NoBackground );
             {
+                // Right half of the top bar: move handle only here.
+                top_bar_drag( "##weave_drag_main" );
                 ImGui::GetWindowDrawList( )->AddRectFilled( ImGui::GetWindowPos( ), { ImGui::GetWindowPos( ).x + ImGui::GetWindowWidth( ), ImGui::GetWindowPos( ).y + ImGui::GetWindowHeight( ) - 2 }, ImGui::GetColorU32( ImGuiCol_ChildBg ), GImGui->Style.WindowRounding, ImDrawFlags_RoundCornersTop );
                 ImGui::GetWindowDrawList( )->AddRectFilled( { ImGui::GetWindowPos( ).x, ImGui::GetWindowPos( ).y + ImGui::GetWindowHeight( ) - 2 }, { ImGui::GetWindowPos( ).x + ImGui::GetWindowWidth( ), ImGui::GetWindowPos( ).y + ImGui::GetWindowHeight( ) }, ImGui::GetColorU32( ImGuiCol_Scheme ) );
                 auto& t = ui::tabs[ui::cur_tab];
@@ -173,12 +185,17 @@ void render( ) {
             ImGui::SetCursorPosY( 42 );
             ImGui::BeginChild( "content", ImGui::GetContentRegionAvail( ), 0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_AlwaysUseWindowPadding );
             {
+                ui::drag_scroll_current_child( );
                 ui::render_page( );
             }
             ImGui::EndChild( );
             ImGui::PopStyleVar( 3 );
         }
         ImGui::EndChild( );
+    }
+    // Top-bar drag may have repositioned the root window during child rendering.
+    if ( ImGuiWindow* root = ImGui::FindWindowByName( "weave" ) ) {
+        s_window_rect = ImRect( root->Pos, root->Pos + root->Size );
     }
     ImGui::End( );
 
