@@ -186,6 +186,7 @@ static void scroll_box_by( void* handle, float dy ) {
 }
 
 bool ui::touch_scroll_begin( float x, float y ) {
+    if ( !ImGui::GetCurrentContext( ) ) return false;
     s_drag_active = false;
     s_drag_start = s_drag_last = ImVec2( x, y );
     const ImVec2 p( x, y );
@@ -204,17 +205,19 @@ bool ui::touch_scroll_begin( float x, float y ) {
 }
 
 bool ui::touch_scroll_move( float x, float y ) {
-    if ( !s_drag_box ) return false;
+    if ( !s_drag_box || !ImGui::GetCurrentContext( ) ) return false;
     const ImVec2 p( x, y );
     if ( !s_drag_active ) {
         const ImVec2 d = p - s_drag_start;
         if ( !( fabsf( d.y ) >= 8.f && fabsf( d.y ) > fabsf( d.x ) * 1.2f ) )
             return false; // below drag threshold: normal ImGui touch handling
         s_drag_active = true;
-        // Take input ownership away from any widget so it cannot activate.
-        ImGui::ClearActiveID( );
-        ImGui::SetKeyOwner( ImGuiKey_MouseLeft, 0 );
     }
+    // Take input ownership away from any widget so it cannot activate.
+    // ImGuiKeyOwner_None (-1) clears ownership; passing 0 (ImGuiKeyOwner_Any)
+    // without a lock flag asserts inside SetKeyOwner().
+    ImGui::ClearActiveID( );
+    ImGui::SetKeyOwner( ImGuiKey_MouseLeft, ImGuiKeyOwner_None );
     scroll_box_by( s_drag_box, p.y - s_drag_last.y );
     s_drag_last = p;
     return true; // consumed: do not feed movement into ImGui
@@ -222,9 +225,9 @@ bool ui::touch_scroll_move( float x, float y ) {
 
 bool ui::touch_scroll_end( ) {
     const bool dragged = s_drag_active;
-    if ( dragged ) {
+    if ( dragged && ImGui::GetCurrentContext( ) ) {
         ImGui::ClearActiveID( );
-        ImGui::SetKeyOwner( ImGuiKey_MouseLeft, 0 );
+        ImGui::SetKeyOwner( ImGuiKey_MouseLeft, ImGuiKeyOwner_None );
         ImGui::GetIO( ).MouseDown[0] = false;
     }
     s_drag_box = nullptr;
