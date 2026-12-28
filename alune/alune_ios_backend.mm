@@ -1,0 +1,245 @@
+#import "alune_ios_backend.hpp"
+#import "ue5_bridge.hpp"
+#import <objc/runtime.h>
+#import <objc/message.h>
+#import <UIKit/UIKit.h>
+#import <sys/time.h>
+#include <cstdio>
+
+namespace alune {
+
+// Button centers from Alune alune/images.py (1280x720 logical emulator resolution).
+static CGPoint center_of(ButtonId b) {
+    struct Box { int x0, y0, x1, y1; };
+    Box box = {0, 0, 0, 0};
+    switch (b) {
+    case ButtonId::Play:              box = {890, 575, 1165, 655}; break;
+    case ButtonId::Accept:            box = {516, 532, 764, 580};  break;
+    case ButtonId::ExitQueue:         box = {720, 580, 788, 648};  break;
+    case ButtonId::ExitNow:           box = {545, 412, 733, 450};  break;
+    case ButtonId::Check:             box = {560, 380, 716, 428};  break;
+    case ButtonId::CheckChoice:       box = {656, 406, 830, 460};  break;
+    case ButtonId::CheckSurrender:    box = {655, 400, 810, 448};  break;
+    case ButtonId::BuyXP:             box = {20, 600, 120, 690};   break;
+    case ButtonId::ReturnToBoard:     box = {1155, 595, 1242, 682};break;
+    case ButtonId::ChooseOne:         box = {636, 91, 693, 186};   break;
+    case ButtonId::ChooseOneHidden:   box = {1155, 595, 1242, 682};break;
+    case ButtonId::Surrender:         box = {395, 575, 545, 610};  break;
+    case ButtonId::AugmentRoll1:      box = {285, 590, 345, 645};  break;
+    case ButtonId::AugmentRoll2:      box = {610, 590, 670, 645};  break;
+    case ButtonId::AugmentRoll3:      box = {935, 590, 995, 645};  break;
+    case ButtonId::Augment1:          box = {195, 160, 435, 535};  break;
+    case ButtonId::Augment2:          box = {520, 160, 760, 535};  break;
+    case ButtonId::Augment3:          box = {845, 160, 1085, 535}; break;
+    case ButtonId::StoreCard1:        box = {305, 20, 495, 255};   break;
+    case ButtonId::StoreCard2:        box = {502, 20, 692, 255};   break;
+    case ButtonId::StoreCard3:        box = {698, 20, 888, 255};   break;
+    case ButtonId::StoreCard4:        box = {894, 20, 1084, 255};  break;
+    case ButtonId::StoreCard5:        box = {1090, 20, 1275, 255}; break;
+    }
+    return CGPointMake((box.x0 + box.x1) / 2.0, (box.y0 + box.y1) / 2.0);
+}
+
+} // namespace alune
+
+@implementation AluneIOSBridge
+
++ (AluneIOSBridge *)shared {
+    static AluneIOSBridge *s = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [[self alloc] init]; });
+    return s;
+}
+
+static UIWindow *game_window(void) {
+    UIApplication *app = [UIApplication sharedApplication];
+    for (UIWindow *w in app.windows) {
+        NSString *cn = NSStringFromClass([w class]);
+        if ([cn containsString:@"TFTMod"]) continue;
+        if (!w.hidden && w.bounds.size.width > 0) return w;
+    }
+    return nil;
+}
+
+// In-process touch synthesis: no ADB / no external touch daemon.
+// Tries the UIKit private UIEvent/UITouch injection path first, then falls
+// back to direct touchesBegan/Moved/Ended on the hit-tested game view.
+- (BOOL)sendTapAtLogicalX:(int)x720 y:(int)y720 {
+    UIWindow *win = game_window();
+    if (!win) return NO;
+    CGFloat sx = win.bounds.size.width / 1280.0;
+    CGFloat sy = win.bounds.size.height / 720.0;
+    CGPoint pt = CGPointMake(x720 * sx, y720 * sy);
+    UIView *view = [win hitTest:pt withEvent:nil];
+    if (!view) view = win.rootViewController.view;
+    if (!view) return NO;
+
+    Class tc = objc_getClass("UITouch");
+    Class ec = objc_getClass("UIEvent");
+    if (!tc || !ec) return NO;
+
+    id touch = ((id(*)(id, SEL))objc_msgSend)((id)tc, sel_registerName("new"));
+    if (!touch) return NO;
+    SEL loc = sel_registerName("_setLocationInWindow:");
+    if (![touch respondsToSelector:loc]) loc = sel_registerName("setLocationInWindow:");
+    if ([touch respondsToSelector:loc]) {
+        ((void(*)(id, SEL, CGPoint))objc_msgSend)(touch, loc, pt);
+    }
+    if ([touch respondsToSelector:sel_registerName("setView:")])
+        ((void(*)(id, SEL, id))objc_msgSend)(touch, sel_registerName("setView:"), view);
+    if ([touch respondsToSelector:sel_registerName("setWindow:")])
+        ((void(*)(id, SEL, id))objc_msgSend)(touch, sel_registerName("setWindow:"), win);
+    if ([touch respondsToSelector:sel_registerName("setTapCount:")])
+        ((void(*)(id, SEL, NSUInteger))objc_msgSend)(touch, sel_registerName("setTapCount:"), 1);
+
+    id ev = ((id(*)(id, SEL))objc_msgSend)((id)ec, sel_registerName("new"));
+    BOOL sent = NO;
+    SEL setTouches = sel_registerName("_setTouches:withEvent:");
+    SEL sendEvt = sel_registerName("sendEvent:");
+    UIApplication *app = [UIApplication sharedApplication];
+    if (ev && [ev respondsToSelector:setTouches] && [app respondsToSelector:sendEvt]) {
+        ((void(*)(id, SEL, id, id))objc_msgSend)(ev, setTouches, @[ touch ], touch);
+        // Began -> Ended
+        ((void(*)(id, SEL, NSUInteger))objc_msgSend)(touch, sel_registerName("setPhase:"), UITouchPhaseBegan);
+        ((void(*)(id, SEL, id))objc_msgSend)(app, sendEvt, ev);
+        ((void(*)(id, SEL, NSUInteger))objc_msgSend)(touch, sel_registerName("setPhase:"), UITouchPhaseEnded);
+        ((void(*)(id, SEL, id))objc_msgSend)(app, sendEvt, ev);
+        sent = YES;
+    }
+    if (!sent) {
+        NSSet *touches = [NSSet setWithObject:touch];
+        if ([touch respondsToSelector:sel_registerName("setPhase:")])
+            ((void(*)(id, SEL, NSUInteger))objc_msgSend)(touch, sel_registerName("setPhase:"), UITouchPhaseBegan);
+        [view touchesBegan:touches withEvent:nil];
+        if ([touch respondsToSelector:sel_registerName("setPhase:")])
+            ((void(*)(id, SEL, NSUInteger))objc_msgSend)(touch, sel_registerName("setPhase:"), UITouchPhaseEnded);
+        [view touchesEnded:touches withEvent:nil];
+        sent = YES;
+    }
+    return sent;
+}
+
+- (NSString *)probeSummary { return [NSString stringWithUTF8String:alune::UE5Bridge::shared().probe().summary.c_str()]; }
+- (BOOL)ue5Ready { return alune::UE5Bridge::shared().probe().ready ? YES : NO; }
+- (BOOL)inGameDetected {
+    if (![self ue5Ready]) return NO;
+    return alune::UE5Bridge::shared().find_object("TFTShopPoolSubsystem") != 0 ? YES : NO;
+}
+
+@end
+
+namespace alune {
+
+bool IOSBackend::poll(Snapshot& out) {
+    out = Snapshot();
+    UE5Bridge& ue5 = UE5Bridge::shared();
+    const UE5ProbeResult& r = ue5.probe();
+    out.backend_ready = r.ready;
+    if (!r.ready) {
+        out.state = GameState::Unknown;
+        out.status = "[alune] UE5 bridge not ready; hooks disabled";
+        return true;
+    }
+    // In-game presence is determined from live UE5 subsystems, not screenshots.
+    uintptr_t shop_pool = ue5.find_object("TFTShopPoolSubsystem");
+    if (shop_pool) {
+        out.state = GameState::InGame;
+        out.status = "[alune] in-game (UE5 shop subsystem present)";
+        return true;
+    }
+    // Menu/lobby/queue screens are UI-only; once the reflection offsets are
+    // fully validated they are driven by in-app touch coordinates below.
+    out.status = "[alune] outside match (menu/lobby/queue)";
+    return true;
+}
+
+bool IOSBackend::tap(ButtonId button) {
+    CGPoint p = center_of(button);
+    return [[AluneIOSBridge shared] sendTapAtLogicalX:(int)p.x y:(int)p.y];
+}
+
+bool IOSBackend::tap_point(int x720, int y720) {
+    return [[AluneIOSBridge shared] sendTapAtLogicalX:x720 y:y720];
+}
+
+bool IOSBackend::rpc(RpcId cmd, int arg0) {
+    UE5Bridge& ue5 = UE5Bridge::shared();
+    if (!ue5.ready()) return false;
+    const char *cls = nullptr, *fn = nullptr;
+    switch (cmd) {
+    case RpcId::ShopRoll:            cls = "TFTShopPlayerSubsystem"; fn = "Server_ShopRoll"; break;
+    case RpcId::ShopExp:             cls = "TFTShopPlayerSubsystem"; fn = "Server_ShopExp"; break;
+    case RpcId::ShopPurchase:        cls = "TFTShopPlayerSubsystem"; fn = "Server_ShopPurchase"; break;
+    case RpcId::ShopSell:            cls = "TFTShopPlayerSubsystem"; fn = "Server_ShopSell"; break;
+    case RpcId::ShopLock:            cls = "TFTShopPlayerSubsystem"; fn = "Server_ShopLock"; break;
+    case RpcId::AugmentChoiceSelect: cls = "TFTAugmentChoiceInstance"; fn = "Server_AugmentChoiceSelect"; break;
+    case RpcId::AugmentChoiceReroll: cls = "TFTAugmentChoiceInstance"; fn = "Server_AugmentChoiceReroll"; break;
+    case RpcId::ArmoryChoiceSelect:  cls = "TFTArmoryChoiceInstance"; fn = "Server_ArmoryChoiceSelect"; break;
+    case RpcId::MoveActor:           cls = "TFTActor"; fn = "Server_MoveActor"; break;
+    case RpcId::EquipItem:           cls = "TFTActor"; fn = "Server_EquipItem"; break;
+    }
+    if (!cls || !fn) return false;
+    uintptr_t obj = ue5.find_object(cls);
+    if (!obj) return false;
+    uint32_t params[4] = { (uint32_t)arg0, 0, 0, 0 };
+    return ue5.call_function(obj, fn, params);
+}
+
+double IOSBackend::now() {
+    struct timeval tv;
+    gettimeofday(&tv, nullptr);
+    return (double)tv.tv_sec + (double)tv.tv_usec / 1000000.0;
+}
+
+void IOSBackend::log(const std::string& msg) {
+    NSLog(@"%s", msg.c_str());
+}
+
+void load_config(Engine& engine) {
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    Config c = Config::defaults();
+    if ([ud objectForKey:@"alune.enabled"]) c.enabled = [ud boolForKey:@"alune.enabled"];
+    if ([ud objectForKey:@"alune.paused"]) c.paused = [ud boolForKey:@"alune.paused"];
+    if ([ud objectForKey:@"alune.playNext"]) c.play_next_game = [ud boolForKey:@"alune.playNext"];
+    if ([ud objectForKey:@"alune.queueTimeout"]) c.queue_timeout = (int)[ud integerForKey:@"alune.queueTimeout"];
+    if ([ud objectForKey:@"alune.buyXpChance"]) c.buy_xp_chance = (int)[ud integerForKey:@"alune.buyXpChance"];
+    if ([ud objectForKey:@"alune.surrenderEarly"]) c.surrender_early = [ud boolForKey:@"alune.surrenderEarly"];
+    if ([ud objectForKey:@"alune.surrenderDelay"]) c.surrender_random_delay = (int)[ud integerForKey:@"alune.surrenderDelay"];
+    NSString *traits = [ud stringForKey:@"alune.traits"];
+    if (traits.length) {
+        c.traits.clear();
+        for (NSString *t in [traits componentsSeparatedByString:@","]) {
+            NSString *s = [t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            if (s.length) c.traits.push_back(s.UTF8String);
+        }
+    }
+    engine.set_config(c);
+}
+
+void save_config(const Config& cfg) {
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    [ud setBool:cfg.enabled forKey:@"alune.enabled"];
+    [ud setBool:cfg.paused forKey:@"alune.paused"];
+    [ud setBool:cfg.play_next_game forKey:@"alune.playNext"];
+    [ud setInteger:cfg.queue_timeout forKey:@"alune.queueTimeout"];
+    [ud setInteger:cfg.buy_xp_chance forKey:@"alune.buyXpChance"];
+    [ud setBool:cfg.surrender_early forKey:@"alune.surrenderEarly"];
+    [ud setInteger:cfg.surrender_random_delay forKey:@"alune.surrenderDelay"];
+    std::string joined;
+    for (size_t i = 0; i < cfg.traits.size(); ++i) {
+        if (i) joined += ",";
+        joined += cfg.traits[i];
+    }
+    [ud setObject:[NSString stringWithUTF8String:joined.c_str()] forKey:@"alune.traits"];
+    [ud synchronize];
+}
+
+Engine& auto_engine() {
+    static IOSBackend backend;
+    static Engine engine(backend);
+    static bool loaded = false;
+    if (!loaded) { load_config(engine); loaded = true; }
+    return engine;
+}
+
+} // namespace alune

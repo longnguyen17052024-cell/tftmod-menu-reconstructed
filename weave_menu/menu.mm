@@ -10,6 +10,8 @@
 #import "imgui_internal.h"
 #import "ui/ui.hpp"
 #import "ui/fonts.hpp"
+#import "alune/alune_ios_backend.hpp"
+#include <cstdio>
 
 #define font( n ) ImGui::GetIO( ).Fonts->Fonts[ n ]
 
@@ -206,6 +208,61 @@ static void draw_assist_settings() {
     if (ImGui::Checkbox("Assist loot",  &g_assistLoot))  save_bool(@"tftmod.assistLoot",  g_assistLoot);
 }
 
+// ---- Alune Auto (native iOS in-process port) ----
+static char g_alune_traits[160] = "";
+static bool g_alune_traits_loaded = false;
+static std::string g_alune_probe = "UE5 bridge: not probed";
+
+static void draw_alune_auto() {
+    auto& eng = alune::auto_engine();
+    auto cfg = eng.config();
+    bool changed = false;
+
+    if (!g_alune_traits_loaded) {
+        std::string joined;
+        for (size_t i = 0; i < cfg.traits.size(); ++i) {
+            if (i) joined += ",";
+            joined += cfg.traits[i];
+        }
+        snprintf(g_alune_traits, sizeof(g_alune_traits), "%s", joined.c_str());
+        g_alune_traits_loaded = true;
+    }
+
+    if (ImGui::Checkbox("Auto (in-process)", &cfg.enabled)) changed = true;
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Pause", &cfg.paused)) changed = true;
+
+    int xp = cfg.buy_xp_chance;
+    if (ImGui::SliderInt("Buy XP %", &xp, 0, 100)) { cfg.buy_xp_chance = xp; changed = true; }
+    int qto = cfg.queue_timeout;
+    if (ImGui::SliderInt("Queue timeout (s)", &qto, 30, 300)) { cfg.queue_timeout = qto; changed = true; }
+    if (ImGui::Checkbox("Surrender early (3-2)", &cfg.surrender_early)) changed = true;
+    if (ImGui::InputText("Traits", g_alune_traits, sizeof(g_alune_traits))) {
+        cfg.traits.clear();
+        std::string s(g_alune_traits);
+        size_t p = 0;
+        while (p < s.size()) {
+            size_t e = s.find(',', p);
+            std::string t = s.substr(p, e == std::string::npos ? e : e - p);
+            while (!t.empty() && (t.front() == ' ' || t.front() == '\t')) t.erase(t.begin());
+            while (!t.empty() && (t.back() == ' ' || t.back() == '\t')) t.pop_back();
+            if (!t.empty()) cfg.traits.push_back(t);
+            if (e == std::string::npos) break;
+            p = e + 1;
+        }
+        changed = true;
+    }
+    if (changed) {
+        eng.set_config(cfg);
+        alune::save_config(cfg);
+    }
+    if (ImGui::Button("UE5 Probe", { ImGui::CalcItemWidth(), 28 })) {
+        g_alune_probe = [[AluneIOSBridge shared] probeSummary] UTF8String];
+        NSLog(@"[alune] %s", g_alune_probe.c_str());
+    }
+    ImGui::TextWrapped("%s", g_alune_probe.c_str());
+}
+
 void register_pages( ) {
     load_settings( );
 
@@ -222,10 +279,8 @@ void register_pages( ) {
         ImGui::EndGroup( );
         ImGui::SameLine( );
         ImGui::BeginGroup( ); {
-            ui::begin_child( "Info", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
-                ImGui::TextWrapped("Weave-style menu (iOS). Drag window to move.");
-                ImGui::Spacing();
-                ImGui::TextDisabled("Only Assist + Manual are enabled.");
+            ui::begin_child( "Alune Auto", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
+                draw_alune_auto();
             }
             ui::end_child( );
         }

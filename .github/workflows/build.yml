@@ -73,6 +73,9 @@ jobs:
             weave_menu/weave_imgui/imgui_widgets.cpp \
             weave_menu/ui/ui.cpp \
             weave_menu/menu.mm \
+            alune/alune_auto.cpp \
+            alune/alune_ios_backend.mm \
+            alune/ue5_bridge.mm \
             backend_ios/imgui_impl_ios.mm \
             backend_ios/imgui_impl_opengles2.mm
 

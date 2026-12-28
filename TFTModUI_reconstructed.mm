@@ -36,6 +36,7 @@
 #import "imgui_impl_ios.h"
 #import "imgui_impl_opengles2.h"
 #import "menu.h"
+#import "alune/alune_ios_backend.hpp"
 // #import <WebKit/WebKit.h> // REMOVED: media feature removed
 
 #pragma mark - Passthrough views (names seen in binary)
@@ -407,7 +408,20 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
                                                       repeats:YES];
     self.imguiTimer.fireDate = [NSDate distantFuture]; // paused until menu shown
 
+    // Alune Auto decision loop: lightweight 2s timer, active even while the
+    // ImGui menu is hidden (no render work when disabled).
+    alune::auto_engine(); // load persisted config once
+    self.aluneTimer = [NSTimer scheduledTimerWithTimeInterval:2.0
+                                                      target:self
+                                                    selector:@selector(aluneTick:)
+                                                    userInfo:nil
+                                                     repeats:YES];
+
     [self setStatus:@"San sang - Mode: Assist" ok:YES];
+}
+
+- (void)aluneTick:(NSTimer *)timer {
+    alune::auto_engine().tick();
 }
 
 #pragma mark - Icon / panel visibility (seen: buildIconIn:at:, togglePanel)
