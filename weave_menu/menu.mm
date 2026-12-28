@@ -10,7 +10,7 @@
 #import "imgui_internal.h"
 #import "ui/ui.hpp"
 #import "ui/fonts.hpp"
-#import "alune/alune_ios_backend.hpp"
+#import "../alune/alune_ios_backend.hpp"
 #include <cstdio>
 
 #define font( n ) ImGui::GetIO( ).Fonts->Fonts[ n ]
@@ -257,7 +257,8 @@ static void draw_alune_auto() {
         alune::save_config(cfg);
     }
     if (ImGui::Button("UE5 Probe", { ImGui::CalcItemWidth(), 28 })) {
-        g_alune_probe = [[AluneIOSBridge shared] probeSummary] UTF8String];
+        [[AluneIOSBridge shared] reprobe];
+        g_alune_probe = [[[AluneIOSBridge shared] probeSummary] UTF8String] ?: "probe failed";
         NSLog(@"[alune] %s", g_alune_probe.c_str());
     }
     ImGui::TextWrapped("%s", g_alune_probe.c_str());

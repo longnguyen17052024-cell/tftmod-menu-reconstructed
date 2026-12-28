@@ -3,13 +3,20 @@
 #include <mach/mach.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
-#include <mach-o/getsect.h>
 #include <cstring>
 #include <cstdio>
+#include <cstdlib>
 #include <algorithm>
 #include <set>
+#include <time.h>
 
 namespace alune {
+
+static double monotonic_now() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1000000000.0;
+}
 
 static inline uint64_t ptr_clean(uint64_t p) { return p & 0x0000FFFFFFFFFFFFULL; }
 
@@ -35,81 +42,26 @@ uint32_t UE5Bridge::read32(uint64_t addr, bool& ok) const {
     return v;
 }
 
-bool UE5Bridge::scan_image() {
-    uint32_t count = _dyld_image_count();
-    if (count == 0) return false;
-    const mach_header_64* hdr = (const mach_header_64*)_dyld_get_image_header(0);
-    if (!hdr || hdr->magic != MH_MAGIC_64) return false;
-    header_ = (uint64_t)hdr;
-    res_.slide = (uint64_t)_dyld_get_image_vmaddr_slide(0);
-    const uint8_t* cmds = (const uint8_t*)(hdr + 1);
-    uint64_t text_vm = 0, text_sz = 0, ustr_vm = 0, ustr_sz = 0, data_vm = 0, data_sz = 0;
-    for (uint32_t i = 0; i < hdr->ncmds; ++i) {
-        const load_command* lc = (const load_command*)cmds;
-        if (lc->cmd == LC_SEGMENT_64) {
-            const segment_command_64* seg = (const segment_command_64*)lc;
-            uint64_t vm = seg->vmaddr + res_.slide;
-            if (!strcmp(seg->segname, "__TEXT")) { text_vm = vm; text_sz = seg->vmsize; }
-            if (!strcmp(seg->segname, "__DATA")) { data_vm = vm; data_sz = seg->vmsize; }
-            const section_64* sec = (const section_64*)(seg + 1);
-            for (uint32_t j = 0; j < seg->nsects; ++j) {
-                if (!strcmp(sec[j].sectname, "__ustring")) {
-                    ustr_vm = sec[j].addr + res_.slide;
-                    ustr_sz = sec[j].size;
-                }
-            }
-        } else if (lc->cmd == LC_FUNCTION_STARTS) {
-            const linkedit_data_command* ldc = (const linkedit_data_command*)lc;
-            // Function starts are ULEB deltas from __TEXT vmaddr; store file offset.
-            func_starts_ = ldc->dataoff;
-            func_starts_count_ = ldc->datasize;
-        }
-        cmds += lc->cmdsize;
-    }
-    res_.text_vm = text_vm; res_.text_size = text_sz;
-    res_.ustring_vm = ustr_vm; res_.ustring_size = ustr_sz;
-    res_.data_vm = data_vm; res_.data_size = data_sz;
-    if (!text_vm || !data_vm) return false;
-
-    // Decode ULEB128 LC_FUNCTION_STARTS into absolute VM addresses.
-    if (func_starts_ && func_starts_count_) {
-        uint8_t* buf = (uint8_t*)malloc(func_starts_count_);
-        if (buf && read(header_ + func_starts_, buf, func_starts_count_)) {
-            uint64_t p = 0, addr = text_vm - res_.slide;
-            while (p < func_starts_count_) {
-                uint64_t v = 0; int sh = 0; uint8_t b;
-                do {
-                    if (p >= func_starts_count_) break;
-                    b = buf[p++];
-                    v |= (uint64_t)(b & 0x7f) << sh;
-                    sh += 7;
-                } while (b & 0x80);
-                if (p == 0) break;
-                addr += v;
-                func_offsets_.push_back(addr + res_.slide);
-            }
-        }
-        free(buf);
-    }
-    return true;
+bool UE5Bridge::valid_heap_ptr(uint64_t p) const {
+    return p >= 0x100000000ULL && p <= 0x400000000ULL;
 }
 
-// Try to decode a UTF-8 FName entry from a candidate FNamePool block.
-// UE5 FNamePool entries are 2-byte length + UTF-8/UTF-16 chars + NUL.
-static std::string decode_entry(const uint8_t* p, size_t max_len, bool wide) {
+bool UE5Bridge::valid_code_ptr(uint64_t p) const {
+    return res_.text_vm != 0 && p >= res_.text_vm && p < res_.text_vm + res_.text_size;
+}
+
+static std::string printable_name(const uint8_t* p, size_t max_len, bool wide) {
     if (!p || max_len < 4) return "";
-    uint16_t len = (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+    uint16_t hdr = (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+    uint16_t len = hdr & 0x3fff;
+    bool is_wide = wide || ((hdr >> 14) & 1);
     if (len == 0 || len > 255) return "";
     std::string s;
-    if (wide) {
-        uint16_t tmp[256];
-        if (len > 255) return "";
-        size_t bytes = (size_t)len * 2;
-        if (bytes + 2 > max_len) return "";
-        memcpy(tmp, p + 2, bytes);
+    if (is_wide) {
+        if ((size_t)len * 2 + 2 > max_len) return "";
         for (uint16_t i = 0; i < len; ++i) {
-            uint16_t c = tmp[i];
-            if (c == 0 || c > 127) return "";
+            uint16_t c = (uint16_t)p[2 + i * 2] | ((uint16_t)p[3 + i * 2] << 8);
+            if (c == 0 || c > 126) return "";
             s.push_back((char)c);
         }
     } else {
@@ -123,120 +75,266 @@ static std::string decode_entry(const uint8_t* p, size_t max_len, bool wide) {
     return s;
 }
 
-bool UE5Bridge::discover_fname_pool() {
-    // Scan __DATA / __DATA_CONST for a pointer table of FNamePool blocks and
-    // score decoded names against the embedded 455-entry cofi.offsets.v1 table.
-    std::set<std::string> known(kUE5Names, kUE5Names + kUE5NameCount);
-    uint64_t data_start = res_.data_vm;
-    uint64_t data_size = res_.data_size;
-    uint8_t page[4096];
-    int best_hits = 0;
-    uint64_t best_blocks = 0, best_stride = 0;
-    int best_shift = 0;
+// Decode a UE5 FNamePool entry (2-byte FNameEntryHeader + chars + terminator).
+static std::string decode_entry(const uint8_t* p, size_t max_len) {
+    std::string s = printable_name(p, max_len, false);
+    if (s.empty()) s = printable_name(p, max_len, true);
+    return s;
+}
 
-    for (uint64_t off = 0; off + 4096 <= data_size; off += 4096) {
-        bool ok = read(data_start + off, page, sizeof(page));
-        if (!ok) continue;
-        for (uint64_t j = 0; j + 8 <= 4096; j += 8) {
-            uint64_t cand = ptr_clean(*(uint64_t*)(page + j));
-            if (cand < 0x100000000ULL || cand > 0x300000000ULL) continue;
-            // cand should be an array of block pointers; sample first 3 entries.
-            for (int shift = 12; shift <= 17; ++shift) {
-                int hits = 0;
-                uint64_t blk[3];
-                bool bok = read(cand, blk, sizeof(blk));
-                if (!bok) continue;
-                uint8_t sample[4096];
-                for (int b = 0; b < 3; ++b) {
-                    uint64_t bp = ptr_clean(blk[b]);
-                    if (bp < 0x100000000ULL || bp > 0x300000000ULL) continue;
-                    if (!read(bp, sample, sizeof(sample))) continue;
-                    // Walk a few entries at plausible offsets in the block.
-                    for (uint32_t pos = 0; pos + 64 < sizeof(sample); pos += 8) {
-                        std::string n = decode_entry(sample + pos, sizeof(sample) - pos, false);
-                        if (n.size() >= 3 && known.count(n)) ++hits;
-                        std::string w = decode_entry(sample + pos, sizeof(sample) - pos, true);
-                        if (w.size() >= 3 && known.count(w)) ++hits;
-                    }
-                }
-                if (hits > best_hits) {
-                    best_hits = hits; best_blocks = cand; best_shift = shift; best_stride = 0;
+bool UE5Bridge::scan_image() {
+    uint32_t count = _dyld_image_count();
+    if (count == 0) return false;
+    const mach_header_64* hdr = (const mach_header_64*)_dyld_get_image_header(0);
+    if (!hdr || hdr->magic != MH_MAGIC_64) return false;
+    header_ = (uint64_t)hdr;
+    res_.slide = (uint64_t)_dyld_get_image_vmaddr_slide(0);
+    const uint8_t* cmds = (const uint8_t*)(hdr + 1);
+    uint64_t text_vm = 0, text_sz = 0, ustr_vm = 0, ustr_sz = 0;
+    uint64_t link_vm = 0, link_file = 0;
+    data_range_count_ = 0;
+    for (uint32_t i = 0; i < hdr->ncmds; ++i) {
+        const load_command* lc = (const load_command*)cmds;
+        if (lc->cmd == LC_SEGMENT_64) {
+            const segment_command_64* seg = (const segment_command_64*)lc;
+            uint64_t vm = seg->vmaddr + res_.slide;
+            if (!strcmp(seg->segname, "__TEXT")) { text_vm = vm; text_sz = seg->vmsize; }
+            else if (!strcmp(seg->segname, "__LINKEDIT")) { link_vm = vm; link_file = seg->fileoff; }
+            else if (data_range_count_ < 4 &&
+                     (!strcmp(seg->segname, "__DATA") ||
+                      !strcmp(seg->segname, "__DATA_CONST") ||
+                      !strcmp(seg->segname, "__BSS"))) {
+                data_ranges_[data_range_count_][0] = vm;
+                data_ranges_[data_range_count_][1] = seg->vmsize;
+                ++data_range_count_;
+            }
+            const section_64* sec = (const section_64*)(seg + 1);
+            for (uint32_t j = 0; j < seg->nsects; ++j) {
+                if (!strcmp(sec[j].sectname, "__ustring")) {
+                    ustr_vm = sec[j].addr + res_.slide;
+                    ustr_sz = sec[j].size;
                 }
             }
+        } else if (lc->cmd == LC_FUNCTION_STARTS) {
+            const linkedit_data_command* ldc = (const linkedit_data_command*)lc;
+            func_starts_ = link_vm ? (link_vm + (ldc->dataoff - link_file))
+                                   : (header_ + ldc->dataoff);
+            func_starts_count_ = ldc->datasize;
         }
+        cmds += lc->cmdsize;
     }
-    if (best_hits < 12 || !best_blocks) return false;
+    res_.text_vm = text_vm; res_.text_size = text_sz;
+    res_.ustring_vm = ustr_vm; res_.ustring_size = ustr_sz;
+    res_.data_vm = data_range_count_ ? data_ranges_[0][0] : 0;
+    res_.data_size = data_range_count_ ? data_ranges_[0][1] : 0;
+    if (!text_vm || !text_sz || data_range_count_ == 0) return false;
+    func_offsets_.clear();
+    if (func_starts_ && func_starts_count_ && func_starts_count_ < 16 * 1024 * 1024) {
+        uint8_t* buf = (uint8_t*)malloc(func_starts_count_);
+        if (buf && read(func_starts_, buf, func_starts_count_)) {
+            uint64_t p = 0, addr = text_vm - res_.slide;
+            while (p < func_starts_count_) {
+                uint64_t v = 0; int sh = 0; uint8_t b;
+                do {
+                    b = buf[p++];
+                    v |= (uint64_t)(b & 0x7f) << sh;
+                    sh += 7;
+                } while ((b & 0x80) && p < func_starts_count_);
+                addr += v;
+                func_offsets_.push_back(addr + res_.slide);
+            }
+        }
+        free(buf);
+    }
+    return true;
+}
+
+bool UE5Bridge::discover_fname_pool() {
+    std::set<std::string> known(kUE5Names, kUE5Names + kUE5NameCount);
+    uint8_t page[4096];
+    int best_hits = 0;
+    uint64_t best_blocks = 0;
+    int best_shift = 16;
+
+    // FNamePool.Blocks is a pointer to contiguous fixed-size (1<<shift) memory
+    // blocks. Require blk[1]-blk[0] == blk[2]-blk[1] == (1<<shift) before
+    // touching candidate block memory: prunes ~99.9% of false candidates.
+    for (int r = 0; r < data_range_count_; ++r) {
+        uint64_t base = data_ranges_[r][0], size = data_ranges_[r][1];
+        for (uint64_t off = 0; off + sizeof(page) <= size; off += sizeof(page)) {
+            if (!read(base + off, page, sizeof(page))) continue;
+            for (uint64_t j = 0; j + 24 <= sizeof(page); j += 8) {
+                uint64_t cand = ptr_clean(*(uint64_t*)(page + j));
+                if (!valid_heap_ptr(cand)) continue;
+                uint64_t blk[3];
+                if (!read(cand, blk, sizeof(blk))) continue;
+                if (!valid_heap_ptr(blk[0]) || !valid_heap_ptr(blk[1]) || !valid_heap_ptr(blk[2])) continue;
+                uint64_t delta = blk[1] - blk[0];
+                if (delta != blk[2] - blk[1] || delta < (1ULL << 14) || delta > (1ULL << 18)) continue;
+                int shift = 0;
+                while ((1ULL << shift) < delta) ++shift;
+                uint8_t sample[16384];
+                if (!read(blk[0], sample, sizeof(sample))) continue;
+                int hits = 0;
+                // Sequential FName entry walk.
+                for (uint32_t pos = 0; pos + 4 < sizeof(sample); ) {
+                    uint16_t hdr = (uint16_t)sample[pos] | ((uint16_t)sample[pos + 1] << 8);
+                    uint16_t len = hdr & 0x3fff;
+                    if (len == 0 || len > 255) break;
+                    std::string n = printable_name(sample + pos, sizeof(sample) - pos, false);
+                    if (n.empty()) n = printable_name(sample + pos, sizeof(sample) - pos, true);
+                    if (n.size() >= 3 && known.count(n)) ++hits;
+                    uint32_t adv = 2 + (uint32_t)len * (((hdr >> 14) & 1) ? 2 : 1) + 1;
+                    pos += (adv + 1) & ~1U;
+                }
+                if (hits > best_hits) { best_hits = hits; best_blocks = cand; best_shift = shift; }
+                if (best_hits >= 40) break;
+            }
+            if (best_hits >= 40) break;
+        }
+        if (best_hits >= 40) break;
+    }
+    if (best_hits < 8 || !best_blocks) return false;
     block_ptrs_ = best_blocks;
     block_shift_ = best_shift;
     res_.fname_blocks = best_blocks;
     res_.fname_hits = best_hits;
-    (void)best_stride;
+
+    // Determine FNameEntryId offset unit (1 or 2 bytes) by round-tripping
+    // decoded names from the first block against read_fname().
+    int score[2] = {0, 0};
+    uint8_t sample[16384];
+    bool ok = false;
+    uint64_t b0 = ptr_clean(read64(block_ptrs_, ok));
+    if (ok && valid_heap_ptr(b0) && read(b0, sample, sizeof(sample))) {
+        for (uint32_t pos = 0; pos + 4 < sizeof(sample); ) {
+            uint16_t hdr = (uint16_t)sample[pos] | ((uint16_t)sample[pos + 1] << 8);
+            uint16_t len = hdr & 0x3fff;
+            if (len == 0 || len > 255) break;
+            std::string n = decode_entry(sample + pos, sizeof(sample) - pos);
+            if (n.size() >= 3 && known.count(n) && (pos % 2 == 0)) {
+                if (read_fname(pos, 1) == n) ++score[0];
+                if (read_fname(pos / 2, 2) == n) ++score[1];
+            }
+            uint32_t adv = 2 + (uint32_t)len * (((hdr >> 14) & 1) ? 2 : 1) + 1;
+            pos += (adv + 1) & ~1U;
+        }
+    }
+    fname_unit_ = (score[0] > score[1]) ? 1 : 2;
+    (void)best_shift;
     return true;
 }
 
+std::string UE5Bridge::read_fname(uint32_t index, int unit) const {
+    if (!block_ptrs_ || index > 2000000) return "";
+    int u = unit > 0 ? unit : fname_unit_;
+    uint64_t block_idx = (uint64_t)index >> block_shift_;
+    uint64_t in_block = (uint64_t)index & ((1ULL << block_shift_) - 1);
+    bool ok = false;
+    uint64_t bp = ptr_clean(read64(block_ptrs_ + block_idx * 8, ok));
+    if (!ok || !valid_heap_ptr(bp)) return "";
+    uint8_t buf[512];
+    if (!read(bp + in_block * (uint64_t)u, buf, sizeof(buf))) return "";
+    return decode_entry(buf, sizeof(buf));
+}
+
+uint32_t UE5Bridge::object_fname_idx(uint64_t item_addr) const {
+    if (!item_addr || res_.name_off < 0) return 0;
+    bool ok = false;
+    return read32(item_addr + (uint64_t)res_.name_off, ok);
+}
+
+uintptr_t UE5Bridge::object_of_item(uint64_t item_addr) const {
+    if (!item_addr || res_.item_obj_off < 0) return 0;
+    bool ok = false;
+    return (uintptr_t)ptr_clean(read64(item_addr + (uint64_t)res_.item_obj_off, ok));
+}
+
+uintptr_t UE5Bridge::class_of_object(uintptr_t uobject) const {
+    if (!uobject || res_.uobject_class_off < 0) return 0;
+    bool ok = false;
+    return (uintptr_t)ptr_clean(read64(uobject + (uint64_t)res_.uobject_class_off, ok));
+}
+
 bool UE5Bridge::discover_object_array() {
-    // Search for TUObjectArray header: NumObjects, MaxObjects, NumChunks, MaxChunks,
-    // followed by Chunks pointer array (UE5 runtime layout).
+    std::set<std::string> known(kUE5Names, kUE5Names + kUE5NameCount);
     uint8_t page[4096];
     int best_score = 0;
-    uint64_t best_vm = 0; int best_num = 0, best_max = 0, best_stride = 0, best_item = 0, best_name = 0, best_outer = 0;
-    uint64_t data_start = res_.data_vm;
-    uint64_t data_size = res_.data_size;
+    uint64_t best_vm = 0;
+    int best_num = 0, best_max = 0, best_stride = 32, best_item = 0, best_name = 0, best_outer = 0;
+    int best_per = 0;
 
-    for (uint64_t off = 0; off + 4096 <= data_size; off += 4096) {
-        if (!read(data_start + off, page, sizeof(page))) continue;
-        for (uint64_t j = 0; j + 32 <= 4096; j += 4) {
-            int32_t n = *(int32_t*)(page + j);
-            int32_t mx = *(int32_t*)(page + j + 4);
-            if (n < 1000 || mx < n || mx > 10000000) continue;
-            int32_t nc = *(int32_t*)(page + j + 8);
-            int32_t mc = *(int32_t*)(page + j + 12);
-            if (nc <= 0 || nc > 512 || mc < nc || mc > 512) continue;
-            int shift = 0;
-            while ((1 << shift) < mx / (nc ? nc : 1)) ++shift;
-            if (shift < 10 || shift > 20) continue;
-            int per = 1 << shift;
-            if (nc != (mx + per - 1) / per && mc < (mx + per - 1) / per) continue;
-            bool ok = false;
-            uint64_t chunks = ptr_clean(read64(data_start + off + j + 16, ok));
-            if (!ok || chunks < 0x100000000ULL || chunks > 0x300000000ULL) continue;
-            uint64_t first = ptr_clean(read64(chunks, ok));
-            if (!ok || first < 0x100000000ULL || first > 0x300000000ULL) continue;
-            // Validate first FUObjectItem.Object looks like a UObject (vtable in __TEXT/__DATA).
-            uint64_t obj = ptr_clean(read64(first, ok));
-            if (!ok || obj < 0x100000000ULL || obj > 0x300000000ULL) continue;
-            uint64_t vt = ptr_clean(read64(obj, ok));
-            if (!ok || vt < res_.text_vm || vt >= res_.text_vm + res_.text_size + 0x400000ULL) continue;
-            int score = 10 + std::min(n, 50000) / 5000;
-            // Sample a few objects and look for plausible FName indices / Outer pointers.
-            uint8_t items[4096];
-            if (read(first, items, sizeof(items))) {
-                for (int name_cand = 8; name_cand <= 0x30; name_cand += 4) {
-                    for (int outer_cand = 8; outer_cand <= 0x40; outer_cand += 8) {
-                        if (name_cand == outer_cand) continue;
-                        for (int k = 0; k < 8; ++k) {
-                            uint32_t nm = *(uint32_t*)(items + k * 32 + name_cand);
-                            if (nm < 1 || nm > 2000000) continue;
-                            uint64_t outer = ptr_clean(*(uint64_t*)(items + k * 32 + outer_cand));
-                            if (outer >= 0x100000000ULL && outer <= 0x300000000ULL) { ++score; break; }
-                        }
+    for (int r = 0; r < data_range_count_; ++r) {
+        uint64_t base = data_ranges_[r][0], size = data_ranges_[r][1];
+        for (uint64_t off = 0; off + sizeof(page) <= size; off += sizeof(page)) {
+            if (!read(base + off, page, sizeof(page))) continue;
+            for (uint64_t j = 0; j + 24 <= sizeof(page); j += 4) {
+                int32_t n = *(int32_t*)(page + j);
+                int32_t mx = *(int32_t*)(page + j + 4);
+                if (n < 1000 || mx < n || mx > 10000000) continue;
+                int32_t nc = *(int32_t*)(page + j + 8);
+                int32_t mc = *(int32_t*)(page + j + 12);
+                if (nc < 1 || nc > 4096 || mc < nc || mc > 4096) continue;
+                int per = (mx + nc - 1) / nc;
+                if (per < 0x1000 || per > 0x100000) continue;
+                bool ok = false;
+                uint64_t chunks = ptr_clean(read64(base + off + j + 16, ok));
+                if (!ok || !valid_heap_ptr(chunks)) continue;
+                uint64_t first = ptr_clean(read64(chunks, ok));
+                if (!ok || !valid_heap_ptr(first)) continue;
+                // Determine FUObjectItem stride by checking consecutive Object pointers.
+                int stride = 0;
+                uint8_t items[4 * 48];
+                if (!read(first, items, sizeof(items))) continue;
+                for (int s : {24, 32, 40, 48}) {
+                    int good = 0;
+                    for (int k = 0; k < 4; ++k) {
+                        uint64_t obj = ptr_clean(*(uint64_t*)(items + k * s));
+                        if (!valid_heap_ptr(obj)) continue;
+                        uint64_t vt = ptr_clean(read64(obj, ok));
+                        if (ok && valid_code_ptr(vt)) ++good;
                     }
+                    if (good >= 3) { stride = s; break; }
                 }
-            }
-            if (score > best_score) {
-                best_score = score; best_vm = data_start + off + j;
-                best_num = n; best_max = mx; best_stride = 32; best_item = 0;
+                if (!stride) continue;
+                int score = 10 + std::min(n, 50000) / 5000;
+                int name_off = 0, outer_off = 0, name_hits = 0, outer_hits = 0;
+                for (int no = 8; no <= 0x20; no += 4) {
+                    int hits = 0;
+                    for (int k = 0; k < 12; ++k) {
+                        uint32_t idx = *(uint32_t*)(items + k * stride + no);
+                        if (idx == 0 || idx > 2000000) continue;
+                        std::string nm = read_fname(idx);
+                        if (nm.size() >= 3 && known.count(nm)) ++hits;
+                    }
+                    if (hits > name_hits) { name_hits = hits; name_off = no; }
+                }
+                for (int oo = 8; oo <= 0x28; oo += 8) {
+                    int hits = 0;
+                    for (int k = 0; k < 12; ++k) {
+                        if (oo == name_off) continue;
+                        uint64_t o = ptr_clean(*(uint64_t*)(items + k * stride + oo));
+                        if (!valid_heap_ptr(o)) continue;
+                        uint64_t vt = ptr_clean(read64(o, ok));
+                        if (ok && valid_code_ptr(vt)) ++hits;
+                    }
+                    if (hits > outer_hits) { outer_hits = hits; outer_off = oo; }
+                }
+                score += name_hits * 3 + outer_hits;
+                if (score > best_score) {
+                    best_score = score; best_vm = base + off + j;
+                    best_num = n; best_max = mx; best_stride = stride;
+                    best_item = 0; best_name = name_off; best_outer = outer_off;
+                    best_per = per;
+                }
             }
         }
     }
-    if (best_score < 12 || !best_vm) return false;
+    if (best_score < 18 || !best_vm || best_name == 0) return false;
     obj_array_vm_ = best_vm;
-    per_chunk_ = best_stride ? (1 << 16) : 0; // recomputed below from header
-    bool ok = false;
-    int32_t mx = (int32_t)read32(best_vm + 4, ok);
-    int32_t nc = (int32_t)read32(best_vm + 8, ok);
-    per_chunk_ = (nc > 0 && mx > 0) ? ((mx + nc - 1) / nc) : 0;
     chunks_ptr_ = best_vm + 16;
+    per_chunk_ = best_per;
+    obj_stride_ = best_stride;
     res_.obj_array = best_vm;
     res_.obj_count = best_num;
     res_.obj_max = best_max;
@@ -245,60 +343,163 @@ bool UE5Bridge::discover_object_array() {
     res_.name_off = best_name;
     res_.outer_off = best_outer;
     res_.obj_score = best_score;
-    (void)per_chunk_;
     return true;
 }
 
+bool UE5Bridge::discover_ustruct() {
+    // Build a UObject pointer -> FName map for the first portion of the object
+    // array so reflection offsets can be validated against concrete names.
+    ptr_name_.clear();
+    uint64_t obj_class = 0, actor_class = 0, class_class = 0;
+    const int limit = std::min(res_.obj_count, 60000);
+    bool ok = false;
+    uint64_t chunks = ptr_clean(read64(chunks_ptr_, ok));
+    if (!ok || !valid_heap_ptr(chunks)) return false;
+    uint8_t chunk_buf[8192]; // 256 items at stride 32
+    const int items_per_read = (int)(sizeof(chunk_buf) / (size_t)obj_stride_);
+    for (int i = 0; i < limit; i += items_per_read) {
+        int chunk_idx = i / per_chunk_;
+        int in_chunk = i % per_chunk_;
+        uint64_t base = ptr_clean(read64(chunks + (uint64_t)chunk_idx * 8, ok));
+        if (!ok || !valid_heap_ptr(base)) continue;
+        int count = std::min(items_per_read, limit - i);
+        if (!read(base + (uint64_t)in_chunk * (size_t)obj_stride_, chunk_buf,
+                  (size_t)count * (size_t)obj_stride_)) continue;
+        for (int k = 0; k < count; ++k) {
+            uint64_t item = (uint64_t)chunk_buf + (uint64_t)k * (size_t)obj_stride_;
+            (void)item;
+            uint32_t idx = *(uint32_t*)(chunk_buf + k * obj_stride_ + res_.name_off);
+            if (idx == 0 || idx > 2000000) continue;
+            std::string nm = read_fname(idx);
+            if (nm.empty() || nm.size() > 128) continue;
+            uint64_t obj = ptr_clean(*(uint64_t*)(chunk_buf + k * obj_stride_ + res_.item_obj_off));
+            if (!valid_heap_ptr(obj)) continue;
+            ptr_name_[obj] = nm;
+            if (nm == "Object" && !obj_class) obj_class = obj;
+            else if (nm == "Actor" && !actor_class) actor_class = obj;
+            else if (nm == "Class" && !class_class) class_class = obj;
+            if (obj_class && actor_class && class_class) break;
+        }
+        if (obj_class && actor_class && class_class) break;
+    }
+    if (!obj_class || !actor_class) return false;
+
+    // UObject.ClassPrivate: for the UClass "Actor" object this points to UClass "Class".
+    for (int off = 8; off <= 0x30; off += 8) {
+        bool ok2 = false;
+        uint64_t p = ptr_clean(read64(actor_class + off, ok2));
+        if (ok2 && ptr_name_.count(p) && ptr_name_[p] == "Class") {
+            res_.uobject_class_off = off;
+            break;
+        }
+    }
+    if (res_.uobject_class_off < 0) return false;
+
+    // UStruct.SuperStruct: UClass "Actor" -> UClass "Object".
+    for (int off = 0x20; off <= 0x180; off += 8) {
+        bool ok2 = false;
+        uint64_t p = ptr_clean(read64(actor_class + off, ok2));
+        if (ok2 && p == obj_class) { res_.ustruct_super = off; break; }
+    }
+    if (res_.ustruct_super < 0) return false;
+
+    // UStruct.Children: first UField/UFunction in AActor's function chain.
+    for (int off = 0x20; off <= 0x180; off += 8) {
+        if (off == res_.ustruct_super) continue;
+        bool ok2 = false;
+        uint64_t child = ptr_clean(read64(actor_class + off, ok2));
+        if (!ok2 || !ptr_name_.count(child) || child == obj_class) continue;
+        const std::string& nm = ptr_name_[child];
+        if (nm.size() < 3 || nm == "Object" || nm == "Actor" || nm == "Class") continue;
+        // UField.Next: from this child, find a pointer to another named UField.
+        for (int noff = 0x10; noff <= 0x60; noff += 8) {
+            bool ok3 = false;
+            uint64_t nxt = ptr_clean(read64(child + noff, ok3));
+            if (ok3 && ptr_name_.count(nxt) && nxt != child && ptr_name_[nxt].size() >= 3) {
+                res_.ustruct_children = off;
+                res_.ufield_next = noff;
+                break;
+            }
+        }
+        if (res_.ustruct_children >= 0) break;
+    }
+    if (res_.ustruct_children < 0 || res_.ufield_next < 0) return false;
+
+    // UObject/FName field offset on the child UFunction object.
+    bool ok2 = false;
+    uint64_t child = ptr_clean(read64(actor_class + res_.ustruct_children, ok2));
+    if (ok2 && ptr_name_.count(child)) {
+        for (int off = 0x08; off <= 0x48; off += 4) {
+            uint32_t idx = read32(child + off, ok2);
+            if (ok2 && idx > 0 && idx <= 2000000 && read_fname(idx) == ptr_name_[child]) {
+                res_.ufield_name = off;
+                break;
+            }
+        }
+    }
+    return res_.ufield_name >= 0;
+}
+
 bool UE5Bridge::discover_process_event() {
-    // Find UTF-16 "FindFunctionChecked" in __ustring, then ADRP+ADD xrefs in __text
-    // and vote on the vtable offset used for ProcessEvent calls in that function.
+    // Find UTF-16 "FindFunctionChecked" in __ustring, then ADRP+ADD xrefs in
+    // __text and vote on the vtable offset used for ProcessEvent calls.
     const char16_t needle[] = u"FindFunctionChecked";
     const size_t nlen = sizeof(needle);
-    uint8_t* us = (uint8_t*)malloc(res_.ustring_size);
-    if (!us || !read(res_.ustring_vm, us, res_.ustring_size)) { free(us); return false; }
+    const size_t chunk = 4 * 1024 * 1024;
     std::vector<uint64_t> targets;
-    for (size_t i = 0; i + nlen <= res_.ustring_size; i += 2) {
-        if (memcmp(us + i, needle, nlen) == 0) targets.push_back(res_.ustring_vm + i);
+    uint8_t* us = (uint8_t*)malloc(chunk);
+    if (!us) return false;
+    for (uint64_t off = 0; off + 2 <= res_.ustring_size; off += chunk - 2) {
+        size_t n = (size_t)std::min((uint64_t)chunk, res_.ustring_size - off);
+        if (!read(res_.ustring_vm + off, us, n)) continue;
+        for (size_t i = 0; i + nlen <= n; i += 2) {
+            if (memcmp(us + i, needle, nlen) == 0) targets.push_back(res_.ustring_vm + off + i);
+        }
     }
     free(us);
     if (targets.empty()) return false;
 
-    uint8_t* tx = (uint8_t*)malloc(res_.text_size);
-    if (!tx || !read(res_.text_vm, tx, res_.text_size)) { free(tx); return false; }
     std::vector<uint64_t> xrefs;
-    for (size_t p = 0; p + 8 <= res_.text_size; p += 4) {
-        uint32_t w = *(uint32_t*)(tx + p);
-        if ((w & 0x9f000000U) != 0x90000000U) continue;
-        int64_t immlo = (w >> 29) & 3, imm21 = (w >> 5) & 0x7ffff;
-        int64_t imm = (imm21 << 2) | immlo;
-        if (imm & (1LL << 20)) imm -= (1LL << 21);
-        uint64_t page = ((res_.text_vm + p) & ~0xfffULL) + (imm << 12);
-        uint32_t w2 = *(uint32_t*)(tx + p + 4);
-        if ((w2 & 0xffc00000U) != 0x91000000U) continue;
-        uint64_t t = page + ((w2 >> 10) & 0xfff);
-        for (uint64_t target : targets) if (t == target || t == target + 2) { xrefs.push_back(res_.text_vm + p); break; }
+    uint8_t* tx = (uint8_t*)malloc(chunk);
+    if (!tx) return false;
+    for (uint64_t off = 0; off + 8 <= res_.text_size; off += chunk - 8) {
+        size_t n = (size_t)std::min((uint64_t)chunk, res_.text_size - off);
+        if (!read(res_.text_vm + off, tx, n)) continue;
+        for (size_t p = 0; p + 8 <= n; p += 4) {
+            uint32_t w = *(uint32_t*)(tx + p);
+            if ((w & 0x9f000000U) != 0x90000000U) continue;
+            int64_t immlo = (w >> 29) & 3, imm21 = (w >> 5) & 0x7ffff;
+            int64_t imm = (imm21 << 2) | immlo;
+            if (imm & (1LL << 20)) imm -= (1LL << 21);
+            uint64_t pc = res_.text_vm + off + p;
+            uint64_t page = (pc & ~0xfffULL) + (imm << 12);
+            uint32_t w2 = *(uint32_t*)(tx + p + 4);
+            if ((w2 & 0xffc00000U) != 0x91000000U) continue;
+            uint64_t t = page + ((w2 >> 10) & 0xfff);
+            for (uint64_t target : targets) {
+                if (t == target || t == target + 2) { xrefs.push_back(pc); break; }
+            }
+        }
     }
-    if (xrefs.empty()) { free(tx); return false; }
+    free(tx);
+    if (xrefs.empty()) return false;
 
-    // For each xref find containing function via LC_FUNCTION_STARTS, then vote on
-    // LDR X?, [X?, #imm] offsets preceding BL instructions.
     std::vector<int> vote(0x1000, 0);
     int total = 0;
     for (uint64_t xr : xrefs) {
-        uint64_t fn_start = 0;
-        for (uint64_t f : func_offsets_) { if (f <= xr) fn_start = f; else break; }
-        if (!fn_start) continue;
-        uint64_t fn_end = xr + 0x2000;
-        for (uint64_t f : func_offsets_) { if (f > xr) { fn_end = f; break; } }
-        if (fn_end > res_.text_vm + res_.text_size) fn_end = res_.text_vm + res_.text_size;
-        uint64_t start = std::max(fn_start, fn_end - 0x4000ULL);
-        size_t s = (size_t)(start - res_.text_vm), e = (size_t)(fn_end - res_.text_vm);
+        auto it = std::upper_bound(func_offsets_.begin(), func_offsets_.end(), xr);
+        uint64_t fn_start = (it == func_offsets_.begin()) ? 0 : *(it - 1);
+        uint64_t fn_end = (it == func_offsets_.end()) ? (res_.text_vm + res_.text_size) : *it;
+        if (!fn_start || fn_end <= fn_start || fn_end - fn_start > 0x4000ULL) continue;
+        size_t sz = (size_t)(fn_end - fn_start);
+        uint8_t* fn = (uint8_t*)malloc(sz);
+        if (!fn || !read(fn_start, fn, sz)) { free(fn); continue; }
         uint64_t last_ldr[8] = {0}; int ldr_n = 0;
-        for (size_t p = s; p + 4 <= e; p += 4) {
-            uint32_t w = *(uint32_t*)(tx + p);
+        for (size_t p = 0; p + 4 <= sz; p += 4) {
+            uint32_t w = *(uint32_t*)(fn + p);
             if ((w & 0xffc00000U) == 0xf9400000U) { // LDR Xt, [Xn, #uimm12*8]
                 uint64_t off = ((w >> 10) & 0xfffULL) * 8;
-                if (off >= 0x40 && off < 0x1000 && off % 8 == 0) last_ldr[ldr_n++ % 8] = off;
+                if (off >= 0x40 && off < 0x1000) last_ldr[ldr_n++ % 8] = off;
             } else if ((w & 0xfc000000U) == 0x94000000U) { // BL
                 for (int k = 0; k < ldr_n; ++k) {
                     uint64_t off = last_ldr[k];
@@ -307,8 +508,8 @@ bool UE5Bridge::discover_process_event() {
                 ldr_n = 0;
             }
         }
+        free(fn);
     }
-    free(tx);
     int best = -1, best_votes = 0;
     for (size_t i = 1; i < vote.size(); ++i) {
         if (vote[i] > best_votes) { best_votes = vote[i]; best = (int)i; }
@@ -322,101 +523,106 @@ bool UE5Bridge::discover_process_event() {
 }
 
 UE5ProbeResult UE5Bridge::probe() {
-    if (res_.ready) return res_;
+    if (probed_) return res_;
+    return reprobe();
+}
+
+UE5ProbeResult UE5Bridge::reprobe() {
     res_ = UE5ProbeResult();
+    res_.probed = true;
     bool ok = scan_image();
     if (ok) ok = discover_process_event();
     if (ok) ok = discover_fname_pool();
     if (ok) ok = discover_object_array();
+    if (ok) ok = discover_ustruct();
     res_.ready = ok;
-    char buf[512];
+    char buf[640];
     snprintf(buf, sizeof(buf),
-             "UE5 probe: %s | PE slot=%d (%d/%d) | FName hits=%d | ObjArray=%d/%d score=%d",
+             "UE5: %s | PE=%d(%d/%d) FName=%d Obj=%d/%d(score %d) UStruct=%d/%d/%d/%d",
              ok ? "READY" : "NOT READY", res_.pe_slot, res_.pe_votes, res_.pe_total,
-             res_.fname_hits, res_.obj_count, res_.obj_max, res_.obj_score);
+             res_.fname_hits, res_.obj_count, res_.obj_max, res_.obj_score,
+             res_.ustruct_super, res_.ustruct_children, res_.ufield_next, res_.ufield_name);
     res_.summary = buf;
     return res_;
 }
 
-std::string UE5Bridge::read_fname(uint32_t index) const {
-    if (!block_ptrs_ || index > 2000000) return "";
-    uint64_t block_idx = (uint64_t)index >> block_shift_;
-    uint64_t in_block = (uint64_t)index & ((1ULL << block_shift_) - 1);
-    bool ok = false;
-    uint64_t bp = ptr_clean(read64(block_ptrs_ + block_idx * 8, ok));
-    if (!ok || bp < 0x100000000ULL) return "";
-    uint8_t buf[512];
-    if (!read(bp + in_block, buf, sizeof(buf))) return "";
-    std::string s = decode_entry(buf, sizeof(buf), false);
-    if (s.empty()) s = decode_entry(buf, sizeof(buf), true);
-    return s;
-}
-
 uintptr_t UE5Bridge::vtable_slot(uintptr_t uobject) const {
-    if (!uobject || !pe_slot_byte_) return 0;
+    if (!uobject || pe_slot_byte_ == 0) return 0;
     bool ok = false;
     uint64_t vt = ptr_clean(read64(uobject, ok));
     if (!ok) return 0;
     uint64_t fn = ptr_clean(read64(vt + pe_slot_byte_, ok));
-    return ok ? (uintptr_t)fn : 0;
-}
-
-std::string UE5Bridge::read_class_name(uintptr_t uobject) const {
-    bool ok = false;
-    uint64_t vt = ptr_clean(read64(uobject, ok));
-    if (!ok || vt < res_.text_vm || vt > res_.text_vm + res_.text_size + 0x800000ULL) return "";
-    uint64_t uclass = ptr_clean(read64(vt + 0x10, ok)); // UObject::GetClass() at vtable+0x10 (may vary)
-    if (!ok) return "";
-    // UClass name is typically at UClass+0x60..0x80; scan small window for a known FName index.
-    uint8_t buf[0x100];
-    if (!read(uclass, buf, sizeof(buf))) return "";
-    for (size_t off = 0; off + 4 <= sizeof(buf); off += 4) {
-        uint32_t idx = *(uint32_t*)(buf + off);
-        if (idx == 0 || idx > 2000000) continue;
-        std::string n = read_fname(idx);
-        if (n.find("TFT") != std::string::npos || n == "Actor" || n == "PlayerController" || n == "Object") return n;
-    }
-    return "";
+    return (ok && valid_code_ptr(fn)) ? (uintptr_t)fn : 0;
 }
 
 uintptr_t UE5Bridge::find_object(const char* class_name) {
     if (!res_.ready || !obj_array_vm_) return 0;
+    const double now = monotonic_now();
+    auto cit = obj_cache_.find(class_name);
+    if (cit != obj_cache_.end() && cit->second != 0 &&
+        now - obj_cache_at_[class_name] < 10.0) {
+        return (uintptr_t)cit->second;
+    }
     bool ok = false;
     uint64_t chunks = ptr_clean(read64(chunks_ptr_, ok));
-    if (!ok) return 0;
-    uint32_t max = res_.obj_max;
-    for (uint32_t i = 0; i < max; i += 32) {
-        uint64_t chunk = ptr_clean(read64(chunks + (i / per_chunk_) * 8, ok));
-        if (!ok || !chunk) continue;
-        uint8_t items[32 * 32]; // 32 FUObjectItem (stride 32)
-        if (!read(chunk + (i % per_chunk_) * 32, items, sizeof(items))) continue;
-        for (int k = 0; k < 32 && i + k < (uint32_t)res_.obj_count; ++k) {
-            uint64_t obj = ptr_clean(*(uint64_t*)(items + k * 32));
-            if (obj < 0x100000000ULL) continue;
-            std::string cn = read_class_name(obj);
-            if (cn == class_name) return (uintptr_t)obj;
+    if (!ok || !valid_heap_ptr(chunks)) return 0;
+    const int limit = std::min(res_.obj_count, 120000);
+    uint8_t chunk_buf[8192];
+    const int items_per_read = (int)(sizeof(chunk_buf) / (size_t)obj_stride_);
+    for (int i = 0; i < limit; i += items_per_read) {
+        int chunk_idx = i / per_chunk_;
+        int in_chunk = i % per_chunk_;
+        uint64_t base = ptr_clean(read64(chunks + (uint64_t)chunk_idx * 8, ok));
+        if (!ok || !valid_heap_ptr(base)) continue;
+        int count = std::min(items_per_read, limit - i);
+        if (!read(base + (uint64_t)in_chunk * (size_t)obj_stride_, chunk_buf,
+                  (size_t)count * (size_t)obj_stride_)) continue;
+        for (int k = 0; k < count; ++k) {
+            uint32_t idx = *(uint32_t*)(chunk_buf + k * obj_stride_ + res_.name_off);
+            if (idx == 0 || idx > 2000000) continue;
+            if (read_fname(idx) != class_name) continue;
+            uint64_t obj = ptr_clean(*(uint64_t*)(chunk_buf + k * obj_stride_ + res_.item_obj_off));
+            if (valid_heap_ptr(obj)) {
+                obj_cache_[class_name] = obj;
+                obj_cache_at_[class_name] = now;
+                return (uintptr_t)obj;
+            }
         }
     }
+    obj_cache_[class_name] = 0;
+    obj_cache_at_[class_name] = now;
     return 0;
 }
 
 uintptr_t UE5Bridge::find_function(uintptr_t uobject, const char* fn_name) {
-    if (!uobject || !res_.ready) return 0;
+    if (!uobject || !res_.ready || res_.ustruct_super < 0 ||
+        res_.ustruct_children < 0 || res_.ufield_next < 0 || res_.ufield_name < 0) return 0;
     bool ok = false;
-    uint64_t vt = ptr_clean(read64(uobject, ok));
-    if (!ok) return 0;
-    uint64_t uclass = ptr_clean(read64(vt + 0x10, ok));
-    if (!ok) return 0;
-    // UStruct.Children / UField.Next offsets are discovered at runtime in the
-    // original dumper; if unavailable we cannot safely walk the chain.
+    uint64_t cls = class_of_object(uobject);
+    for (int depth = 0; depth < 32 && cls && valid_heap_ptr(cls); ++depth) {
+        uint64_t child = ptr_clean(read64(cls + (uint64_t)res_.ustruct_children, ok));
+        for (int step = 0; step < 4096 && child && valid_heap_ptr(child); ++step) {
+            uint32_t idx = read32(child + (uint64_t)res_.ufield_name, ok);
+            if (ok && idx > 0 && idx <= 2000000 && read_fname(idx) == fn_name) {
+                return (uintptr_t)child;
+            }
+            child = ptr_clean(read64(child + (uint64_t)res_.ufield_next, ok));
+        }
+        cls = ptr_clean(read64(cls + (uint64_t)res_.ustruct_super, ok));
+    }
     return 0;
 }
 
-bool UE5Bridge::call_function(uintptr_t uobject, const char* fn_name, void* params) {
+bool UE5Bridge::call_function(uintptr_t uobject, const char* fn_name, int int_arg) {
     uint64_t pe = vtable_slot(uobject);
     if (!pe) return false;
     uintptr_t fn = find_function(uobject, fn_name);
-    if (!fn) return false;
+    if (!fn || !valid_heap_ptr(fn)) return false;
+    // ParamsSize of every Server_* RPC used here is <= 32 bytes; a 256-byte
+    // zeroed buffer prevents any out-of-bounds read by the game's pe call.
+    uint8_t params[256];
+    memset(params, 0, sizeof(params));
+    *(int32_t*)params = int_arg;
     typedef void (*PEFn)(uintptr_t, uintptr_t, void*, void*);
     ((PEFn)pe)(uobject, fn, params, nullptr);
     return true;

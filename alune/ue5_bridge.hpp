@@ -1,21 +1,27 @@
 // Safe in-process UE5 reflection bridge for TFT iOS (arm64).
-// Ported from the discovery strategy evidenced in the original tftmod.dylib:
+// Strategy mirrors the discovery evidenced in the original tftmod.dylib:
 //   * Mach-O image/slide via _dyld_get_image_header/vmaddr_slide
-//   * FNamePool.Blocks + GUObjectArray.ObjObjects scored against embedded FName table
-//   * ProcessEvent vtable slot voted from ADRP+ADD xrefs to UTF-16 "FindFunctionChecked"
-// All cross-process memory is read through mach_vm_read_overwrite so a bad
-// candidate pointer can never SIGSEGV the game. Nothing is invoked unless the
-// probe passes its validation thresholds.
+//   * FNamePool.Blocks + GUObjectArray.ObjObjects scored against the embedded
+//     455-entry cofi.offsets.v1 FName table
+//   * ProcessEvent vtable slot voted from ADRP+ADD xrefs to UTF-16
+//     "FindFunctionChecked" in __ustring
+//   * UStruct.SuperStruct / Children / UField.Next discovered from UClass
+//     Object / Actor relationships, enabling UFunction lookup by FName
+// All cross-process memory is read through vm_read_overwrite so a bad
+// candidate pointer can never SIGSEGV the game. Nothing is invoked unless
+// every probe stage passes its validation threshold.
 
 #pragma once
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace alune {
 
 struct UE5ProbeResult {
     bool ready = false;
+    bool probed = false;
     uint64_t slide = 0;
     uint64_t text_vm = 0, text_size = 0;
     uint64_t ustring_vm = 0, ustring_size = 0;
@@ -25,6 +31,8 @@ struct UE5ProbeResult {
     uint64_t obj_array = 0;
     int      obj_count = 0, obj_max = 0, obj_stride = 0;
     int      item_obj_off = 0, name_off = 0, outer_off = 0, obj_score = 0;
+    int      ustruct_super = -1, ustruct_children = -1, ufield_next = -1, ufield_name = -1;
+    int      uobject_class_off = -1;
     int      pe_slot = -1, pe_votes = 0, pe_total = 0;
     std::string summary;
 };
@@ -32,41 +40,55 @@ struct UE5ProbeResult {
 class UE5Bridge {
 public:
     static UE5Bridge& shared();
-    UE5ProbeResult probe();          // idempotent, safe to call from menus
+    UE5ProbeResult probe();          // cached; safe to call from the timer
+    UE5ProbeResult reprobe();        // explicit user-triggered re-scan
     const UE5ProbeResult& result() const { return res_; }
     bool ready() const { return res_.ready; }
 
-    // Resolve a live UObject by UClass name (e.g. "TFTShopPlayerSubsystem").
+    // Resolve a live UObject by UClass/FName (e.g. "TFTShopPlayerSubsystem").
     uintptr_t find_object(const char* class_name);
-    // Resolve a UFunction by name on a UClass/UObject chain.
+    // Resolve a UFunction by name by walking the UClass Super/Children chain.
     uintptr_t find_function(uintptr_t uobject, const char* fn_name);
     // Invoke a UFunction via the discovered ProcessEvent vtable slot.
-    bool call_function(uintptr_t uobject, const char* fn_name, void* params);
+    bool call_function(uintptr_t uobject, const char* fn_name, int int_arg);
 
 private:
     UE5Bridge() {}
     bool scan_image();
     bool discover_fname_pool();
     bool discover_object_array();
+    bool discover_ustruct();
     bool discover_process_event();
     bool read(uint64_t addr, void* buf, size_t len) const;
     uint64_t read64(uint64_t addr, bool& ok) const;
     uint32_t read32(uint64_t addr, bool& ok) const;
-    std::string read_fname(uint32_t index) const;
-    std::string read_class_name(uintptr_t uobject) const;
+    std::string read_fname(uint32_t index, int unit = 0) const;
+    uint32_t object_fname_idx(uint64_t item_addr) const;
+    uintptr_t object_of_item(uint64_t item_addr) const;
+    uintptr_t class_of_object(uintptr_t uobject) const;
     uintptr_t vtable_slot(uintptr_t uobject) const;
+    bool valid_heap_ptr(uint64_t p) const;
+    bool valid_code_ptr(uint64_t p) const;
 
     UE5ProbeResult res_;
+    bool probed_ = false;
     uint64_t header_ = 0;
     uint64_t func_starts_ = 0;
     uint32_t func_starts_count_ = 0;
     std::vector<uint64_t> func_offsets_;
+    uint64_t data_ranges_[4][2] = {{0,0},{0,0},{0,0},{0,0}}; // __DATA / __DATA_CONST / __BSS vm,size
+    int data_range_count_ = 0;
+    std::unordered_map<uint64_t, std::string> ptr_name_;
+    std::unordered_map<std::string, uint64_t> obj_cache_; // class name -> last seen UObject
+    std::unordered_map<std::string, double> obj_cache_at_; // monotonic timestamp
     uint64_t obj_array_vm_ = 0;
     int per_chunk_ = 0;
+    int obj_stride_ = 32;
     uint64_t chunks_ptr_ = 0;
-    uint64_t fname_stride_ = 0;   // bytes per FName entry
+    uint64_t fname_stride_ = 0;
     uint64_t block_ptrs_ = 0;     // array of block base pointers
-    int block_shift_ = 0;
+    int block_shift_ = 16;
+    int fname_unit_ = 2;          // bytes per FNameEntryId offset unit (1 or 2)
     uint64_t pe_slot_byte_ = 0;   // vtable byte offset of ProcessEvent
 };
 

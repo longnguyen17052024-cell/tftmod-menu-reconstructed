@@ -120,10 +120,18 @@ static UIWindow *game_window(void) {
 }
 
 - (NSString *)probeSummary { return [NSString stringWithUTF8String:alune::UE5Bridge::shared().probe().summary.c_str()]; }
+- (void)reprobe { alune::UE5Bridge::shared().reprobe(); }
 - (BOOL)ue5Ready { return alune::UE5Bridge::shared().probe().ready ? YES : NO; }
 - (BOOL)inGameDetected {
     if (![self ue5Ready]) return NO;
-    return alune::UE5Bridge::shared().find_object("TFTShopPoolSubsystem") != 0 ? YES : NO;
+    static double last_scan = 0.0;
+    static BOOL cached = NO;
+    double now = alune::IOSBackend().now();
+    if (now - last_scan >= 10.0) {
+        cached = alune::UE5Bridge::shared().find_object("TFTShopPoolSubsystem") != 0 ? YES : NO;
+        last_scan = now;
+    }
+    return cached;
 }
 
 @end
@@ -141,8 +149,15 @@ bool IOSBackend::poll(Snapshot& out) {
         return true;
     }
     // In-game presence is determined from live UE5 subsystems, not screenshots.
-    uintptr_t shop_pool = ue5.find_object("TFTShopPoolSubsystem");
-    if (shop_pool) {
+    // Throttle the object-array scan so polling never loads the game thread.
+    static double last_scan = 0.0;
+    static bool in_game_cached = false;
+    const double now = IOSBackend().now();
+    if (now - last_scan >= 10.0) {
+        in_game_cached = ue5.find_object("TFTShopPoolSubsystem") != 0;
+        last_scan = now;
+    }
+    if (in_game_cached) {
         out.state = GameState::InGame;
         out.status = "[alune] in-game (UE5 shop subsystem present)";
         return true;
@@ -181,8 +196,7 @@ bool IOSBackend::rpc(RpcId cmd, int arg0) {
     if (!cls || !fn) return false;
     uintptr_t obj = ue5.find_object(cls);
     if (!obj) return false;
-    uint32_t params[4] = { (uint32_t)arg0, 0, 0, 0 };
-    return ue5.call_function(obj, fn, params);
+    return ue5.call_function(obj, fn, arg0);
 }
 
 double IOSBackend::now() {
