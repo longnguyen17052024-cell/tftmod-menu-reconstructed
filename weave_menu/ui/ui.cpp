@@ -187,13 +187,25 @@ void ui::record_scroll_box( const ImRect& hit_rect, bool exclude_scrollbar ) {
 }
 
 const char* ui::scroll_debug_text( ) {
+    static char all[256];
+    int n = snprintf( all, sizeof( all ), "b=%d", (int)s_scroll_boxes.size( ) );
+    for ( size_t i = 0; i < s_scroll_boxes.size( ) && i < 5 && n < (int)sizeof( all ) - 40; ++i ) {
+        ImGuiWindow* w = s_scroll_boxes[i].window;
+        const char* name = w ? w->Name : "?";
+        char label[8];
+        int j = 0;
+        for ( ; name[j] && name[j] != '#' && j < 7; ++j ) label[j] = name[j];
+        label[j] = 0;
+        n += snprintf( all + n, sizeof( all ) - n, " %s:%.0f", label, w ? w->ScrollMax.y : -1.f );
+    }
     if ( s_drag_box ) {
         ImGuiWindow* w = (ImGuiWindow*)s_drag_box;
-        set_scroll_debug( "boxes=%d %s %.0f,%.0f y=%.0f/%.0f",
-            (int)s_scroll_boxes.size( ), s_drag_active ? "ACTIVE" : "PRESS",
-            s_drag_last.x, s_drag_last.y, w->Scroll.y, w->ScrollMax.y );
+        snprintf( all + n, sizeof( all ) - n, " %s %.0f,%.0f y=%.0f",
+            s_drag_active ? "ACT" : "PRESS", s_drag_last.x, s_drag_last.y, w->Scroll.y );
+    } else {
+        snprintf( all + n, sizeof( all ) - n, " | %s", s_scroll_debug );
     }
-    return s_scroll_debug;
+    return all;
 }
 
 static void scroll_box_by( void* handle, float dy ) {
