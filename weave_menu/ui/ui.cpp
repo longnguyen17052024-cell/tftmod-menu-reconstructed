@@ -1,4 +1,6 @@
 #include "ui.hpp"
+#include <cstdio>
+#include <cstdarg>
 
 void ui::handle_anims( ) {
     // Exponential smoothing is frame-rate independent and never overshoots
@@ -166,6 +168,14 @@ static std::vector< scroll_box_t > s_scroll_boxes;
 static void* s_drag_box = nullptr;
 static ImVec2 s_drag_start, s_drag_last;
 static bool s_drag_active = false;
+static char s_scroll_debug[256] = "scroll: no data";
+
+static void set_scroll_debug(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(s_scroll_debug, sizeof(s_scroll_debug), fmt, args);
+    va_end(args);
+}
 
 void ui::begin_scroll_boxes( ) {
     s_scroll_boxes.clear( );
@@ -174,6 +184,16 @@ void ui::begin_scroll_boxes( ) {
 void ui::record_scroll_box( const ImRect& hit_rect, bool exclude_scrollbar ) {
     ImGuiWindow* w = ImGui::GetCurrentWindow( );
     if ( w ) s_scroll_boxes.push_back( { w, hit_rect, exclude_scrollbar } );
+}
+
+const char* ui::scroll_debug_text( ) {
+    if ( s_drag_box ) {
+        ImGuiWindow* w = (ImGuiWindow*)s_drag_box;
+        set_scroll_debug( "boxes=%d %s %.0f,%.0f y=%.0f/%.0f",
+            (int)s_scroll_boxes.size( ), s_drag_active ? "ACTIVE" : "PRESS",
+            s_drag_last.x, s_drag_last.y, w->Scroll.y, w->ScrollMax.y );
+    }
+    return s_scroll_debug;
 }
 
 static void scroll_box_by( void* handle, float dy ) {
@@ -192,15 +212,20 @@ bool ui::touch_scroll_begin( float x, float y ) {
     const ImVec2 p( x, y );
     const float sb = ImGui::GetStyle( ).ScrollbarSize;
     s_drag_box = nullptr;
+    int hits = 0;
     // Last recorded = topmost box drawn.
     for ( int i = (int)s_scroll_boxes.size( ) - 1; i >= 0; --i ) {
         const scroll_box_t& b = s_scroll_boxes[i];
         if ( !b.hit_rect.Contains( p ) ) continue;
+        ++hits;
         if ( b.exclude_scrollbar && p.x >= b.hit_rect.Max.x - sb - 2.f ) continue; // ImGui scrollbar
         if ( b.window->ScrollMax.y <= 1.f ) continue; // no extra content
         s_drag_box = (void*)b.window;
         break;
     }
+    ImGuiWindow* w = (ImGuiWindow*)s_drag_box;
+    set_scroll_debug( "boxes=%d hit=%d %.0f,%.0f max=%.0f drag=none",
+        (int)s_scroll_boxes.size( ), hits, x, y, w ? w->ScrollMax.y : -1.f );
     return s_drag_box != nullptr;
 }
 
@@ -220,6 +245,9 @@ bool ui::touch_scroll_move( float x, float y ) {
     ImGui::SetKeyOwner( ImGuiKey_MouseLeft, ImGuiKeyOwner_None );
     scroll_box_by( s_drag_box, p.y - s_drag_last.y );
     s_drag_last = p;
+    ImGuiWindow* w = (ImGuiWindow*)s_drag_box;
+    set_scroll_debug( "boxes=%d ACTIVE %.0f,%.0f y=%.0f/%.0f",
+        (int)s_scroll_boxes.size( ), x, y, w->Scroll.y, w->ScrollMax.y );
     return true; // consumed: do not feed movement into ImGui
 }
 

@@ -69,6 +69,7 @@ namespace ui {
 	bool touch_scroll_begin( float x, float y );
 	bool touch_scroll_move( float x, float y );
 	bool touch_scroll_end( );
+	const char* scroll_debug_text( );
 
 	bool color( const char* name, float col[4], bool alpha = true );
 }

@@ -239,6 +239,16 @@ void render( ) {
     }
     ImGui::End( );
 
+    // DEBUG scroll overlay
+    {
+        const char* dbg = ui::scroll_debug_text( );
+        ImDrawList* dl = ImGui::GetForegroundDrawList( );
+        ImVec2 p( 6.f, ImMax( 0.f, ds.y - 20.f ) );
+        ImVec2 ts = ImGui::CalcTextSize( dbg );
+        dl->AddRectFilled( { p.x - 3.f, p.y - 2.f }, { p.x + ts.x + 3.f, p.y + ts.y + 2.f }, IM_COL32( 0, 0, 0, 200 ) );
+        dl->AddText( p, IM_COL32( 255, 220, 80, 255 ), dbg );
+    }
+
     ui::handle_anims( );
 }
 

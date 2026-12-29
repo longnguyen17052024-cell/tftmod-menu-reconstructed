@@ -6744,6 +6744,9 @@ bool ImGui::Begin(const char* name, bool* p_open, ImGuiWindowFlags flags)
         else {
             window->Scroll = CalcNextScrollFromScrollTargetAndClamp( window );
             window->ScrollTarget = ImVec2( FLT_MAX, FLT_MAX );
+            // Keep lerp state in sync with manual/drag scroll, otherwise the
+            // mouse-up branch animates scroll back to the stale lerped value.
+            obj->second = window->Scroll.y;
         }
         window->DecoInnerSizeX1 = window->DecoInnerSizeY1 = 0.0f;
 
