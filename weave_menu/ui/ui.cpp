@@ -1,6 +1,7 @@
 #include "ui.hpp"
 #include <cstdio>
 #include <cstdarg>
+#include <cstring>
 
 void ui::handle_anims( ) {
     // Exponential smoothing is frame-rate independent and never overshoots
@@ -192,9 +193,12 @@ const char* ui::scroll_debug_text( ) {
     for ( size_t i = 0; i < s_scroll_boxes.size( ) && i < 5 && n < (int)sizeof( all ) - 40; ++i ) {
         ImGuiWindow* w = s_scroll_boxes[i].window;
         const char* name = w ? w->Name : "?";
-        char label[8];
+        // Show the last path component (ImGui child names look like "weave/main/content")
+        const char* slash = strrchr( name, '/' );
+        if ( slash ) name = slash + 1;
+        char label[11];
         int j = 0;
-        for ( ; name[j] && name[j] != '#' && j < 7; ++j ) label[j] = name[j];
+        for ( ; name[j] && name[j] != '#' && j < 10; ++j ) label[j] = name[j];
         label[j] = 0;
         n += snprintf( all + n, sizeof( all ) - n, " %s:%.0f", label, w ? w->ScrollMax.y : -1.f );
     }
@@ -231,7 +235,8 @@ bool ui::touch_scroll_begin( float x, float y ) {
         if ( !b.hit_rect.Contains( p ) ) continue;
         ++hits;
         if ( b.exclude_scrollbar && p.x >= b.hit_rect.Max.x - sb - 2.f ) continue; // ImGui scrollbar
-        if ( b.window->ScrollMax.y <= 1.f ) continue; // no extra content
+        // Even if this box has no extra content yet, claim it: content can grow
+        // mid-drag (e.g. status lines/async load) and scroll_box_by clamps live.
         s_drag_box = (void*)b.window;
         break;
     }
