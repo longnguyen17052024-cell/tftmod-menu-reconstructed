@@ -218,7 +218,11 @@ static void scroll_box_by( void* handle, float dy ) {
     // Content follows the finger: drag up (dy < 0) to reveal lower content.
     const float y = ImClamp( w->Scroll.y - dy, 0.f, w->ScrollMax.y );
     w->Scroll.y = y;
-    w->ScrollTarget.y = y;
+    // Do NOT leave a finite ScrollTarget with the default 0.5 center ratio:
+    // CalcNextScrollFromScrollTargetAndClamp() would subtract half the window
+    // height and reset Scroll.y back to 0 on the very next frame.
+    w->ScrollTarget = ImVec2( FLT_MAX, FLT_MAX );
+    w->ScrollTargetCenterRatio = ImVec2( 0.f, 0.f );
 }
 
 bool ui::touch_scroll_begin( float x, float y ) {
