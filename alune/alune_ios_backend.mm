@@ -120,7 +120,7 @@ static UIWindow *game_window(void) {
 }
 
 - (NSString *)probeSummary {
-    auto &r = alune::UE5Bridge::shared().probe();
+    const auto r = alune::UE5Bridge::shared().probe();
     std::string s = r.summary;
     if (!r.detail.empty()) { s += "\n"; s += r.detail; }
     return [NSString stringWithUTF8String:s.c_str()];
