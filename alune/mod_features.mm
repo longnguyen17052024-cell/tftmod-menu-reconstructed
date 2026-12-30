@@ -6,6 +6,7 @@
 #import "ue5_bridge.hpp"
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import <objc/message.h>
 #include <algorithm>
 
 namespace alune {
