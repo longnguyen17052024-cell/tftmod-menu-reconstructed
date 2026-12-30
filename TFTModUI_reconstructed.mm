@@ -37,6 +37,7 @@
 #import "imgui_impl_opengles2.h"
 #import "menu.h"
 #import "alune/alune_ios_backend.hpp"
+#import "alune/manual_bridge.hpp"
 // #import <WebKit/WebKit.h> // REMOVED: media feature removed
 
 #pragma mark - Passthrough views (names seen in binary)
@@ -899,7 +900,8 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
 - (void)onManualLevel { [self manualReq:@"level"]; }
 
 - (void)manualReq:(NSString *)cmd {
-    // Original sends command to game hook/runtime (manualReq:roll/level etc.). Stubbed.
+    // Dispatches through the shared manual bridge (ModFeatures -> UE5 bridge / Alune).
+    alune::ManualBridge::post(cmd.UTF8String);
     [self addLog:[NSString stringWithFormat:@"[manual] %@", cmd] color:UIColor.whiteColor];
 }
 

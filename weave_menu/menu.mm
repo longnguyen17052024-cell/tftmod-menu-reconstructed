@@ -11,7 +11,10 @@
 #import "ui/ui.hpp"
 #import "ui/fonts.hpp"
 #import "../alune/alune_ios_backend.hpp"
+#import "../alune/manual_bridge.hpp"
+#import "../alune/mod_features.hpp"
 #include <cstdio>
+#include <cctype>
 
 #define font( n ) ImGui::GetIO( ).Fonts->Fonts[ n ]
 
@@ -72,8 +75,11 @@ void initialize( ) {
 
 // ---- TFTMod pages (wired to NSUserDefaults, same keys as before) ----
 static bool g_assistItems = true, g_assistSell = true, g_assistBoard = true, g_assistLoot = true;
-static int  g_floor = 3, g_level = 3;
+static bool g_autoFlex = false, g_unlockPlan = false, g_floatHint = true;
+static int  g_floor = 3, g_style = 0, g_level = 3, g_max_level = 10;
 static char g_search[64] = "";
+static char g_comp_name[80] = "";
+static char g_auto_targets[128] = "";
 
 static void load_settings( ) {
     NSUserDefaults* ud = NSUserDefaults.standardUserDefaults;
@@ -81,11 +87,33 @@ static void load_settings( ) {
     g_assistSell   = [ud boolForKey:@"tftmod.assistSell"];
     g_assistBoard  = [ud boolForKey:@"tftmod.assistBoard"];
     g_assistLoot   = [ud boolForKey:@"tftmod.assistLoot"];
+    g_autoFlex     = [ud boolForKey:@"tftmod.autoFlexEnabled"];
+    g_unlockPlan   = [ud boolForKey:@"tftmod.unlockPlanEnabled"];
+    g_floatHint    = [ud boolForKey:@"tftmod.floatHintEnabled"];
+    g_max_level    = (int)[ud integerForKey:@"tftmod.v3.maxLevel"];
+    if ( g_max_level < 5 || g_max_level > 12 ) g_max_level = 10;
+    NSString* comp = [ud stringForKey:@"tftmod.v3.comp"];
+    snprintf( g_comp_name, sizeof( g_comp_name ), "%s", comp.UTF8String ?: "" );
+    NSString* targets = [ud stringForKey:@"tftmod.auto.targets"];
+    snprintf( g_auto_targets, sizeof( g_auto_targets ), "%s", targets.UTF8String ?: "" );
+    alune::ModFeatures::shared( );
 }
 
 static void save_bool( NSString* key, bool v ) {
     [NSUserDefaults.standardUserDefaults setBool:v forKey:key];
     [NSUserDefaults.standardUserDefaults synchronize];
+}
+static void save_string( NSString* key, const char* v ) {
+    [NSUserDefaults.standardUserDefaults setObject:[NSString stringWithUTF8String:v ?: ""] forKey:key];
+    [NSUserDefaults.standardUserDefaults synchronize];
+}
+static void save_int( NSString* key, int v ) {
+    [NSUserDefaults.standardUserDefaults setInteger:v forKey:key];
+    [NSUserDefaults.standardUserDefaults synchronize];
+}
+static void cmd_button( const char* label, const char* cmd ) {
+    if ( ImGui::Button( label, { ImGui::CalcItemWidth( ), 28 } ) )
+        alune::ManualBridge::post( cmd );
 }
 
 // Explicit move handle for a 42px top-bar section; moves the root "weave"
@@ -277,6 +305,79 @@ static void draw_assist_settings() {
     if (ImGui::Checkbox("Assist sell",  &g_assistSell))  save_bool(@"tftmod.assistSell",  g_assistSell);
     if (ImGui::Checkbox("Assist board", &g_assistBoard)) save_bool(@"tftmod.assistBoard", g_assistBoard);
     if (ImGui::Checkbox("Assist loot",  &g_assistLoot))  save_bool(@"tftmod.assistLoot",  g_assistLoot);
+    if (ImGui::Checkbox("Auto flex", &g_autoFlex)) save_bool(@"tftmod.autoFlexEnabled", g_autoFlex);
+    if (ImGui::Checkbox("Unlock plan", &g_unlockPlan)) save_bool(@"tftmod.unlockPlanEnabled", g_unlockPlan);
+    if (ImGui::Checkbox("Float hints", &g_floatHint)) save_bool(@"tftmod.floatHintEnabled", g_floatHint);
+    if (ImGui::SliderInt("Max level", &g_max_level, 5, 12)) save_int(@"tftmod.v3.maxLevel", g_max_level);
+}
+
+// MetaTFT comps + Data Dragon + portraits (from TFTModMetaFetch/TFTModDDragon/TFTModPortraits)
+static void draw_meta_comps() {
+    auto& mf = alune::ModFeatures::shared( );
+    ImGui::Separator( );
+    ImGui::TextDisabled( "MetaTFT / Data Dragon" );
+    if ( ImGui::Button( "Reload Meta", { ImGui::CalcItemWidth( ), 28 } ) ) mf.reload_meta( );
+    if ( ImGui::Button( "Refresh DDragon", { ImGui::CalcItemWidth( ), 28 } ) ) mf.refresh_ddragon( );
+    if ( ImGui::Button( "Refresh Portraits", { ImGui::CalcItemWidth( ), 28 } ) ) mf.refresh_portraits( );
+    ImGui::TextWrapped( "%s", mf.meta_status( ).c_str( ) );
+    ImGui::TextWrapped( "%s", mf.ddragon_status( ).c_str( ) );
+    ImGui::TextWrapped( "%s", mf.portraits_status( ).c_str( ) );
+    ImGui::InputText( "Comp filter", g_search, sizeof( g_search ) );
+    int shown = 0;
+    for ( size_t i = 0; i < mf.comps( ).size( ) && shown < 12; ++i ) {
+        const auto& c = mf.comps( )[i];
+        if ( g_search[0] ) {
+            std::string hay = c.name + " " + c.traits + " " + c.units;
+            for ( char& ch : hay ) ch = (char)tolower( (unsigned char)ch );
+            std::string needle( g_search );
+            for ( char& ch : needle ) ch = (char)tolower( (unsigned char)ch );
+            if ( hay.find( needle ) == std::string::npos ) continue;
+        }
+        char line[180];
+        snprintf( line, sizeof( line ), "%s | %s", c.name.c_str( ), c.traits.c_str( ) );
+        for ( char& ch : line ) if ( ch == '%' ) ch = ' '; // ImGui labels are printf-formatted
+        if ( ImGui::Selectable( line, false ) ) {
+            snprintf( g_comp_name, sizeof( g_comp_name ), "%s", c.name.c_str( ) );
+            save_string( @"tftmod.v3.comp", g_comp_name );
+            if ( !c.traits.empty( ) ) {
+                std::string t = c.traits;
+                size_t p = 0;
+                while ( p < t.size( ) ) {
+                    size_t e = t.find( ',', p );
+                    std::string one = t.substr( p, e == std::string::npos ? e : e - p );
+                    size_t a = one.find_first_not_of( " \t" ), b = one.find_last_not_of( " \t" );
+                    if ( a != std::string::npos ) {
+                        auto& eng = alune::auto_engine( );
+                        auto cfg = eng.config( );
+                        cfg.traits.push_back( one.substr( a, b - a + 1 ) );
+                        eng.set_config( cfg );
+                        alune::save_config( cfg );
+                    }
+                    if ( e == std::string::npos ) break;
+                    p = e + 1;
+                }
+            }
+        }
+        ++shown;
+    }
+    ImGui::InputText( "Custom comp", g_comp_name, sizeof( g_comp_name ) );
+    if ( ImGui::Button( "Save Comp", { ImGui::CalcItemWidth( ), 26 } ) )
+        save_string( @"tftmod.v3.comp", g_comp_name );
+}
+
+// Command log + diagnostic links (includes ResourceManager.dylib's Telegram feature)
+static void draw_tools_log() {
+    auto& mf = alune::ModFeatures::shared( );
+    ImGui::Separator( );
+    ImGui::TextDisabled( "Tools & Log" );
+    ImGui::TextWrapped( "Last: %s | %s", mf.last_command( ).c_str( ), alune::ManualBridge::last_result( ).c_str( ) );
+    if ( ImGui::Button( "Telegram (Ogios)", { ImGui::CalcItemWidth( ), 26 } ) ) mf.open_telegram( );
+    if ( ImGui::Button( "MetaTFT", { ImGui::CalcItemWidth( ), 26 } ) ) mf.open_url( "https://metatft.com" );
+    if ( ImGui::Button( "Data Dragon", { ImGui::CalcItemWidth( ), 26 } ) )
+        mf.open_url( "https://ddragon.leagueoflegends.com" );
+    if ( ImGui::Button( "Clear Log", { ImGui::CalcItemWidth( ), 26 } ) )
+        alune::ManualBridge::last_result( ) = "ready";
+    ImGui::TextWrapped( "%s", mf.command_log( ).c_str( ) );
 }
 
 // ---- Alune Auto (native iOS in-process port) ----
@@ -347,6 +448,7 @@ void register_pages( ) {
                 ImGui::TextDisabled("Assist mode");
                 ImGui::Spacing();
                 draw_assist_settings();
+                draw_meta_comps();
             }
             ui::end_child( );
         }
@@ -355,6 +457,7 @@ void register_pages( ) {
         ImGui::BeginGroup( ); {
             ui::begin_child( "Alune Auto", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
                 draw_alune_auto();
+                draw_tools_log();
             }
             ui::end_child( );
         }
@@ -366,10 +469,25 @@ void register_pages( ) {
         ImGui::BeginGroup( ); {
             ui::begin_child( "Manual", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
                 ImGui::InputText( "Search", g_search, sizeof( g_search ) );
-                if (ImGui::Button( "Pick", { ImGui::CalcItemWidth( ), 32 } )) { /* hook/manual action */ }
-                if (ImGui::Button( "Hunt", { ImGui::CalcItemWidth( ), 32 } )) { /* hook/manual action */ }
-                if (ImGui::Button( "Sell junk", { ImGui::CalcItemWidth( ), 32 } )) { /* hook/manual action */ }
-                if (ImGui::Button( "Stop", { ImGui::CalcItemWidth( ), 32 } )) { /* hook/manual action */ }
+                static const char* floors[] = { "0", "10", "20", "30", "40", "50" };
+                static const char* styles[] = { "C", "+" };
+                static const char* levels[] = { "5", "6", "7", "8", "9", "10", "11" };
+                ImGui::Combo( "Floor", &g_floor, floors, IM_ARRAYSIZE( floors ) );
+                ImGui::Combo( "Style", &g_style, styles, IM_ARRAYSIZE( styles ) );
+                ImGui::Combo( "Level", &g_level, levels, IM_ARRAYSIZE( levels ) );
+                cmd_button( "Pick", "pick" );
+                cmd_button( "Hunt", "hunt" );
+                cmd_button( "Sell junk", "sell_junk" );
+                cmd_button( "Stop", "stop" );
+                cmd_button( "Roll", "roll" );
+                cmd_button( "Buy XP", "buy_xp" );
+                cmd_button( "LevelUp", "level" );
+                cmd_button( "Lock", "lock" );
+                cmd_button( "Queue", "queue" );
+                cmd_button( "Accept", "accept" );
+                cmd_button( "Surrender", "surrender" );
+                cmd_button( "Suggest", "suggest" );
+                ImGui::TextWrapped( "Status: %s", alune::ManualBridge::last_result( ).c_str( ) );
             }
             ui::end_child( );
         }
@@ -380,6 +498,12 @@ void register_pages( ) {
                 ImGui::TextDisabled("Moved from Settings");
                 ImGui::Spacing();
                 draw_assist_settings();
+                ImGui::Separator( );
+                if ( ImGui::InputText( "Auto targets", g_auto_targets, sizeof( g_auto_targets ) ) )
+                    save_string( @"tftmod.auto.targets", g_auto_targets );
+                cmd_button( "Auto On", "auto_on" );
+                cmd_button( "Auto Off", "auto_off" );
+                cmd_button( "Pause / Resume", "pause" );
             }
             ui::end_child( );
         }
