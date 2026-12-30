@@ -23,12 +23,14 @@ namespace alune {
 struct UE5ProbeResult {
     bool ready = false;
     bool probed = false;
+    bool image_ok = false, pe_ok = false, fname_ok = false, obj_ok = false, ustruct_ok = false;
     uint64_t slide = 0;
     uint64_t text_vm = 0, text_size = 0;
     uint64_t ustring_vm = 0, ustring_size = 0;
     uint64_t data_vm = 0, data_size = 0;
     uint64_t fname_blocks = 0;
     int      fname_hits = 0;
+    int      fname_unit = 0;
     uint64_t obj_array = 0;
     int      obj_count = 0, obj_max = 0, obj_stride = 0;
     int      item_obj_off = 0, name_off = 0, outer_off = 0, obj_score = 0;
@@ -36,6 +38,7 @@ struct UE5ProbeResult {
     int      uobject_class_off = -1;
     int      pe_slot = -1, pe_votes = 0, pe_total = 0;
     std::string summary;
+    std::string detail; // multi-line diagnostic
 };
 
 class UE5Bridge {

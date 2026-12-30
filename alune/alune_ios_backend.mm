@@ -119,7 +119,12 @@ static UIWindow *game_window(void) {
     return sent;
 }
 
-- (NSString *)probeSummary { return [NSString stringWithUTF8String:alune::UE5Bridge::shared().probe().summary.c_str()]; }
+- (NSString *)probeSummary {
+    auto &r = alune::UE5Bridge::shared().probe();
+    std::string s = r.summary;
+    if (!r.detail.empty()) { s += "\n"; s += r.detail; }
+    return [NSString stringWithUTF8String:s.c_str()];
+}
 - (void)reprobe { alune::UE5Bridge::shared().reprobe(); }
 - (BOOL)ue5Ready { return alune::UE5Bridge::shared().probe().ready ? YES : NO; }
 - (BOOL)inGameDetected {

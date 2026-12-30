@@ -530,19 +530,48 @@ UE5ProbeResult UE5Bridge::probe() {
 UE5ProbeResult UE5Bridge::reprobe() {
     res_ = UE5ProbeResult();
     res_.probed = true;
-    bool ok = scan_image();
-    if (ok) ok = discover_process_event();
-    if (ok) ok = discover_fname_pool();
-    if (ok) ok = discover_object_array();
-    if (ok) ok = discover_ustruct();
-    res_.ready = ok;
+    ptr_name_.clear();
+    obj_cache_.clear();
+    obj_cache_at_.clear();
+
+    res_.image_ok = scan_image();
+    // Run each stage independently so the report shows what *did* match.
+    if (res_.image_ok) {
+        res_.pe_ok = discover_process_event();
+        res_.fname_ok = discover_fname_pool();
+        res_.fname_unit = fname_unit_;
+        res_.obj_ok = discover_object_array();
+        res_.ustruct_ok = discover_ustruct();
+    }
+    res_.ready = res_.image_ok && res_.pe_ok && res_.fname_ok && res_.obj_ok && res_.ustruct_ok;
+
     char buf[640];
     snprintf(buf, sizeof(buf),
              "UE5: %s | PE=%d(%d/%d) FName=%d Obj=%d/%d(score %d) UStruct=%d/%d/%d/%d",
-             ok ? "READY" : "NOT READY", res_.pe_slot, res_.pe_votes, res_.pe_total,
+             res_.ready ? "READY" : "NOT READY", res_.pe_slot, res_.pe_votes, res_.pe_total,
              res_.fname_hits, res_.obj_count, res_.obj_max, res_.obj_score,
              res_.ustruct_super, res_.ustruct_children, res_.ufield_next, res_.ufield_name);
     res_.summary = buf;
+
+    char det[1200];
+    snprintf(det, sizeof(det),
+             "image=%d slide=0x%llx text=0x%llx+0x%llx ustr=0x%llx+0x%llx\n"
+             "PE: %s slot=%d votes=%d/%d\n"
+             "FName: %s blocks=0x%llx hits=%d unit=%d\n"
+             "GUObject: %s ptr=0x%llx n=%d max=%d stride=%d off(obj/name/outer)=%d/%d/%d score=%d\n"
+             "UStruct: %s super=%d children=%d next=%d fname=%d uobj.class=%d\n"
+             "(source: D:\\IPA\\extracted\\tftmod.dylib reverse-engineered; TFT binary has no exported UE5 symbols)",
+             (int)res_.image_ok, (unsigned long long)res_.slide,
+             (unsigned long long)res_.text_vm, (unsigned long long)res_.text_size,
+             (unsigned long long)res_.ustring_vm, (unsigned long long)res_.ustring_size,
+             res_.pe_ok ? "ok" : "MISS", res_.pe_slot, res_.pe_votes, res_.pe_total,
+             res_.fname_ok ? "ok" : "MISS", (unsigned long long)res_.fname_blocks, res_.fname_hits, res_.fname_unit,
+             res_.obj_ok ? "ok" : "MISS", (unsigned long long)res_.obj_array,
+             res_.obj_count, res_.obj_max, res_.obj_stride,
+             res_.item_obj_off, res_.name_off, res_.outer_off, res_.obj_score,
+             res_.ustruct_ok ? "ok" : "MISS",
+             res_.ustruct_super, res_.ustruct_children, res_.ufield_next, res_.ufield_name, res_.uobject_class_off);
+    res_.detail = det;
     return res_;
 }
 

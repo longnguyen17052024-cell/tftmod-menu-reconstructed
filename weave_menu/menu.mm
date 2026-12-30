@@ -327,6 +327,8 @@ static void draw_alune_auto() {
         eng.set_config(cfg);
         alune::save_config(cfg);
     }
+    ImGui::Separator();
+    ImGui::TextDisabled("UE5 hook probe (rebuilt from tftmod.dylib)");
     if (ImGui::Button("UE5 Probe", { ImGui::CalcItemWidth(), 28 })) {
         [[AluneIOSBridge shared] reprobe];
         g_alune_probe = [[[AluneIOSBridge shared] probeSummary] UTF8String] ?: "probe failed";
