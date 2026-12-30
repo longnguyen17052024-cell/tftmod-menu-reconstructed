@@ -61,6 +61,7 @@ enum class RpcId {
     AugmentChoiceReroll,  // arg = choice index 0..2
     ArmoryChoiceSelect,   // arg = choice index
     MoveActor,
+    MoveTactician,        // arg = grid index (0-based bench/board slot)
     EquipItem,
 };
 

@@ -35,6 +35,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, strong) UIButton *floatFoldBtn;
 @property(nonatomic, assign) BOOL floatCompact;
 @property(nonatomic, strong) CAGradientLayer *floatGrad;
+@property(nonatomic, strong) UIView *floatHintBubble; // 'Gợi ý nổi cạnh nút Menu'
 
 // Panel / header
 @property(nonatomic, strong) UIView *panel;

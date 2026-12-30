@@ -13,6 +13,7 @@
 #import "../alune/alune_ios_backend.hpp"
 #import "../alune/manual_bridge.hpp"
 #import "../alune/mod_features.hpp"
+#import "../alune/cosmetics.hpp"
 #include <cstdio>
 #include <cctype>
 
@@ -301,8 +302,14 @@ void render( ) {
     }
     ImGui::End( );
 
-    // DEBUG scroll overlay
-    {
+    // DEBUG scroll overlay (release builds: tftmod.v3.debugScroll only)
+    static bool s_dbg_scroll_init = false;
+    static bool s_dbg_scroll = false;
+    if (!s_dbg_scroll_init) {
+        s_dbg_scroll = [NSUserDefaults.standardUserDefaults boolForKey:@"tftmod.v3.debugScroll"];
+        s_dbg_scroll_init = true;
+    }
+    if (s_dbg_scroll) {
         const char* dbg = ui::scroll_debug_text( );
         ImDrawList* dl = ImGui::GetForegroundDrawList( );
         ImVec2 p( 6.f, ImMax( 0.f, ds.y - 20.f ) );
@@ -472,7 +479,6 @@ static void draw_tools_log() {
 static char g_alune_traits[160] = "";
 static bool g_alune_traits_loaded = false;
 static std::string g_alune_probe = "UE5 bridge: not probed";
-
 static void draw_alune_auto() {
     auto& eng = alune::auto_engine();
     auto cfg = eng.config();
@@ -524,6 +530,54 @@ static void draw_alune_auto() {
         NSLog(@"[alune] %s", g_alune_probe.c_str());
     }
     ImGui::TextWrapped("%s", g_alune_probe.c_str());
+}
+
+// ---- Comp tab (MetaTFT comps browser; replaced the dead UIKit stub) ----
+static void draw_comp_page() {
+    draw_meta_comps();
+}
+
+// ---- Skin tab (tactician / arena / boom swap via the UE5 cosmetics engine) ----
+static int g_skin_kind = 0; // 0 tactician, 1 arena, 2 boom
+static char g_skin_name[96] = "";
+static void draw_skin_page() {
+    using alune::Cosmetics;
+    using alune::CosmeticKind;
+    ImGui::TextDisabled("Linh thú / Sân đấu / Chưởng lực");
+    static const char* kinds[] = { "Linh thú", "Sân đấu", "Chưởng lực" };
+    ImGui::Combo("Loại", &g_skin_kind, kinds, IM_ARRAYSIZE(kinds));
+    CosmeticKind k = (CosmeticKind)g_skin_kind;
+
+    auto& cos = Cosmetics::shared();
+    if (ImGui::InputText("Tên skin", g_skin_name, sizeof(g_skin_name))) {
+        // live-save as the user types; apply on button
+    }
+    if (ImGui::Button("Áp dụng ngay", { ImGui::CalcItemWidth( ) / 2 - 4, 26 })) {
+        auto res = cos.apply(k, g_skin_name);
+        alune::ModFeatures::shared( ).append_log( "[skin] " + res.status );
+    }
+    ImGui::SameLine( );
+    if (ImGui::Button("Về mặc định", { ImGui::CalcItemWidth( ), 26 })) {
+        auto res = cos.revert(k);
+        alune::ModFeatures::shared( ).append_log( "[skin] " + res.status );
+        g_skin_name[0] = 0;
+    }
+    ImGui::TextWrapped("%s", cos.status(k).c_str());
+    ImGui::Separator();
+    ImGui::TextWrapped("Gói skin phải được tải trong game trước (tải gói ngoại trang). Tên = phần sau tiền tố DA_Tactician_ / DA_Arena_ / DA_Boom_, ví dụ \"ThuyThan_Unbound\".");
+}
+
+// ---- Log tab (command log + diag files) ----
+static void draw_log_page() {
+    auto& mf = alune::ModFeatures::shared();
+    ImGui::TextWrapped("%s", mf.command_log().c_str());
+    ImGui::Separator();
+    if (mf.has_diag()) ImGui::TextWrapped("Diag: %s", mf.last_diag().c_str());
+    static std::string log_txt;
+    if (ImGui::Button("Đọc log.txt", { ImGui::CalcItemWidth()/2 - 4, 26 })) log_txt = mf.read_log();
+    ImGui::SameLine();
+    if (ImGui::Button("Đọc diag.txt", { ImGui::CalcItemWidth(), 26 })) log_txt = mf.read_diag();
+    if (!log_txt.empty()) ImGui::TextWrapped("%s", log_txt.c_str());
 }
 
 void register_pages( ) {
@@ -620,6 +674,39 @@ void register_pages( ) {
                 cmd_button( "Auto On", "auto_on" );
                 cmd_button( "Auto Off", "auto_off" );
                 cmd_button( "Pause / Resume", "pause" );
+            }
+            ui::end_child( );
+        }
+        ImGui::EndGroup( );
+    } );
+
+    // Comp tab (index 2)
+    ui::add_page( 2, [ ]( ) {
+        ImGui::BeginGroup( ); {
+            ui::begin_child( "Comp", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
+                draw_comp_page();
+            }
+            ui::end_child( );
+        }
+        ImGui::EndGroup( );
+    } );
+
+    // Skin tab (index 3)
+    ui::add_page( 3, [ ]( ) {
+        ImGui::BeginGroup( ); {
+            ui::begin_child( "Skin", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
+                draw_skin_page();
+            }
+            ui::end_child( );
+        }
+        ImGui::EndGroup( );
+    } );
+
+    // Log tab (index 4)
+    ui::add_page( 4, [ ]( ) {
+        ImGui::BeginGroup( ); {
+            ui::begin_child( "Log", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
+                draw_log_page();
             }
             ui::end_child( );
         }

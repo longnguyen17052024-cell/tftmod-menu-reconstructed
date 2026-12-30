@@ -930,6 +930,23 @@ static void set_bool_key(NSString* key, bool v) {
     [NSUserDefaults.standardUserDefaults synchronize];
 }
 
+// Tap fallbacks: centers of the 1280x720 button boxes (mirrors of
+// alune_ios_backend.mm's center_of(), kept here because the engine-less
+// dispatch path has no ButtonId). Returns false when the command has no UI
+// button (pure-reflection commands like sell need an actor id).
+static bool tap_fallback_for(const std::string& cmd, int& x, int& y) {
+    if (cmd == "roll" || cmd == "reroll")      { x = 640; y = 617; return true; }
+    if (cmd == "level" || cmd == "buy_xp" || cmd == "xp") { x = 70; y = 645; return true; }
+    return false; // pick/sell need an actor/slot arg; keep them RPC-only
+}
+
+static bool tap_fallback_ui(const std::string& cmd, int& x, int& y) {
+    if (cmd == "queue" || cmd == "hunt")      { x = 1027; y = 615; return true; } // Play
+    if (cmd == "accept")                      { x = 640;  y = 556; return true; } // Accept
+    if (cmd == "again")                       { x = 1027; y = 615; return true; } // Play again
+    return false;
+}
+
 std::string ModFeatures::dispatch(const std::string& cmd) {
     last_command_ = cmd;
     std::string result = "cmd: " + cmd;
@@ -1007,13 +1024,24 @@ std::string ModFeatures::dispatch(const std::string& cmd) {
             if (UE5Bridge::shared().ready() && backend.rpc(rpc_id, 0)) {
                 result = "UE5 RPC sent: " + cmd;
             } else {
-                result = "UE5 bridge not ready; " + cmd + " not sent";
+                int tx = 0, ty = 0;
+                if (tap_fallback_for(cmd, tx, ty) && backend.tap_point(tx, ty)) {
+                    result = "tap sent (UE5 bridge not ready): " + cmd;
+                } else {
+                    result = "UE5 bridge not ready; " + cmd + " not sent";
+                }
             }
         } else if (cmd == "hunt" || cmd == "queue" || cmd == "ranked" || cmd == "accept" ||
                    cmd == "starUp" || cmd == "board" || cmd == "consumables" || cmd == "tactical" ||
                    cmd == "armory" || cmd == "loot" || cmd == "carousel" || cmd == "again" || cmd == "popups") {
-            result = "UE5 bridge " + std::string(UE5Bridge::shared().ready() ? "ready" : "not ready")
-                   + "; " + cmd + " requires game hook";
+            // UI-flow commands have no RPC; they run as button taps only.
+            IOSBackend backend;
+            int tx = 0, ty = 0;
+            if (tap_fallback_ui(cmd, tx, ty) && backend.tap_point(tx, ty)) {
+                result = "tap sent: " + cmd;
+            } else {
+                result = "no tap target for " + cmd;
+            }
         }
     }
     if (cfg_changed) save_config(cfg);

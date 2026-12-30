@@ -437,6 +437,43 @@ bool UE5Bridge::discover_ustruct() {
             }
         }
     }
+
+    // FProperty.Offset_Internal: probe UClass "Object"'s property chain. Every
+    // UFunction child has an offset of 0; the first non-function child with a
+    // plausible 0 < offset < 0x10000 is an FProperty, so vote across the chain
+    // and keep the median candidate. Failures only disable get_prop/set_prop.
+    prop_off_ = -1;
+    uint64_t pchild = ptr_clean(read64(obj_class + (uint64_t)res_.ustruct_children, ok2));
+    static int votes[64];
+    int nvotes = 0;
+    for (int step = 0; step < 256 && pchild && valid_heap_ptr(pchild) && nvotes < 64; ++step) {
+        bool is_fn = false;
+        for (int off = 0x08; off <= 0x48; off += 4) {
+            uint32_t idx = read32(pchild + off, ok2);
+            if (ok2 && idx > 0 && idx <= 2000000 && read_fname(idx) == ptr_name_[pchild]) is_fn = true;
+        }
+        if (!is_fn) {
+            for (int off = 0x40; off <= 0x80; off += 4) {
+                int32_t v = 0;
+                if (read(pchild + off, &v, sizeof(v)) && v > 0 && v < 0x10000 &&
+                    (v & 3) == 0) {
+                    votes[nvotes++] = v;
+                    break;
+                }
+            }
+        }
+        pchild = ptr_clean(read64(pchild + (uint64_t)res_.ufield_next, ok2));
+    }
+    if (nvotes > 0) {
+        // Median vote (simple sort; n <= 64)
+        for (int i = 1; i < nvotes; ++i) {
+            int v = votes[i];
+            int j = i - 1;
+            while (j >= 0 && votes[j] > v) { votes[j + 1] = votes[j]; --j; }
+            votes[j + 1] = v;
+        }
+        prop_off_ = votes[nvotes / 2];
+    }
     return res_.ufield_name >= 0;
 }
 
@@ -655,6 +692,60 @@ bool UE5Bridge::call_function(uintptr_t uobject, const char* fn_name, int int_ar
     typedef void (*PEFn)(uintptr_t, uintptr_t, void*, void*);
     ((PEFn)pe)(uobject, fn, params, nullptr);
     return true;
+}
+
+uintptr_t UE5Bridge::pe_address(uintptr_t uobject) const { return vtable_slot(uobject); }
+
+bool UE5Bridge::invoke(uintptr_t uobject, const char* fn_name, void* params, uint32_t size) {
+    if (!uobject || size > 256) return false;
+    uint64_t pe = vtable_slot(uobject);
+    if (!pe) return false;
+    uintptr_t fn = find_function(uobject, fn_name);
+    if (!fn || !valid_heap_ptr(fn)) return false;
+    typedef void (*PEFn)(uintptr_t, uintptr_t, void*, void*);
+    ((PEFn)pe)(uobject, fn, params, nullptr);
+    return true;
+}
+
+bool UE5Bridge::find_property(uintptr_t uobject, const char* prop_name, int& out_offset) const {
+    out_offset = -1;
+    if (!uobject || prop_off_ < 0 || res_.ustruct_children < 0 || res_.ufield_next < 0 ||
+        res_.ufield_name < 0) return false;
+    bool ok = false;
+    uint64_t cls = class_of_object(uobject);
+    for (int depth = 0; depth < 32 && cls && valid_heap_ptr(cls); ++depth) {
+        uint64_t child = ptr_clean(read64(cls + (uint64_t)res_.ustruct_children, ok));
+        for (int step = 0; step < 4096 && child && valid_heap_ptr(child); ++step) {
+            uint32_t idx = read32(child + (uint64_t)res_.ufield_name, ok);
+            if (ok && idx > 0 && idx <= 2000000 && read_fname(idx) == prop_name) {
+                int32_t off = 0;
+                if (read(child + (uint64_t)prop_off_, &off, sizeof(off)) && off >= 0 && off < 0x40000) {
+                    out_offset = off;
+                    return true;
+                }
+                return false;
+            }
+            child = ptr_clean(read64(child + (uint64_t)res_.ufield_next, ok));
+        }
+        cls = ptr_clean(read64(cls + (uint64_t)res_.ustruct_super, ok));
+    }
+    return false;
+}
+
+bool UE5Bridge::get_prop(uintptr_t uobject, const char* prop_name, void* out, uint32_t size) {
+    int off = -1;
+    if (!find_property(uobject, prop_name, off)) return false;
+    if (!out || size == 0 || size > 64) return false;
+    memset(out, 0, size);
+    return read(uobject + (uint64_t)off, out, size);
+}
+
+bool UE5Bridge::set_prop(uintptr_t uobject, const char* prop_name, const void* in, uint32_t size) {
+    int off = -1;
+    if (!find_property(uobject, prop_name, off)) return false;
+    if (!in || size == 0 || size > 64) return false;
+    return vm_write(mach_task_self(), (vm_address_t)(uobject + (uint64_t)off),
+                    (vm_offset_t)in, (mach_msg_type_number_t)size) == KERN_SUCCESS;
 }
 
 } // namespace alune

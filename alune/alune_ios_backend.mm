@@ -143,6 +143,14 @@ static UIWindow *game_window(void) {
 
 namespace alune {
 
+// Names are resolved at runtime through the discovered FNamePool, so these
+// reads stay safe even when Riot renames internals (probe just reports MISS).
+static int32_t read_int_prop(UE5Bridge& ue5, uint64_t obj, const char* prop, bool& ok) {
+    int32_t v = 0;
+    ok = ue5.get_prop(obj, prop, &v, 4);
+    return v;
+}
+
 bool IOSBackend::poll(Snapshot& out) {
     out = Snapshot();
     UE5Bridge& ue5 = UE5Bridge::shared();
@@ -162,14 +170,78 @@ bool IOSBackend::poll(Snapshot& out) {
         in_game_cached = ue5.find_object("TFTShopPoolSubsystem") != 0;
         last_scan = now;
     }
-    if (in_game_cached) {
-        out.state = GameState::InGame;
-        out.status = "[alune] in-game (UE5 shop subsystem present)";
+    if (!in_game_cached) {
+        // Menu/lobby/queue screens are UI-only; once the reflection offsets are
+        // fully validated they are driven by in-app touch coordinates below.
+        out.status = "[alune] outside match (menu/lobby/queue)";
         return true;
     }
-    // Menu/lobby/queue screens are UI-only; once the reflection offsets are
-    // fully validated they are driven by in-app touch coordinates below.
-    out.status = "[alune] outside match (menu/lobby/queue)";
+    out.state = GameState::InGame;
+    out.status = "[alune] in-game (UE5 shop subsystem present)";
+
+    // ---- Enrich the snapshot from live game state (throttled to 1 Hz) ----
+    // PlayerState -> gold / level / health; TFTShopPlayerSubsystem -> shop
+    // flags; round/stage/augment/carousel from the round + augment subsystems.
+    static double last_enrich = 0.0;
+    static Snapshot cached;
+    if (now - last_enrich < 1.0) { out = cached; out.backend_ready = r.ready; return true; }
+    last_enrich = now;
+
+    bool ok = false;
+    uint64_t ps = ue5.find_object("TFTPrivatePlayerState");
+    if (!ps) ps = ue5.find_object("TFTPlayerState");
+    if (ps) {
+        int32_t g = read_int_prop(ue5, ps, "Gold", ok);
+        if (ok) out.gold = g;
+    }
+    uint64_t shop = ue5.find_object("TFTShopPlayerSubsystem");
+    if (shop) {
+        // Shop present = shop UI live, so XP purchase is available this round.
+        int32_t exp_cost = read_int_prop(ue5, shop, "ExpCost", ok);
+        if (ok && exp_cost > 0) out.can_buy_xp = true;
+    }
+    uint64_t round_sub = ue5.find_object("TFTRoundSubsystem");
+    if (round_sub) {
+        uint8_t params[64]; memset(params, 0, sizeof(params));
+        int32_t stage = -1, rnd = -1;
+        if (ue5.invoke(round_sub, "GetCurrentStageNumber", params, 16)) memcpy(&stage, params, 4);
+        memset(params, 0, sizeof(params));
+        if (ue5.invoke(round_sub, "GetCurrentRoundNumber", params, 16)) memcpy(&rnd, params, 4);
+        if (stage >= 0 && stage < 100) out.stage = stage;
+        if (rnd >= 0 && rnd < 100) out.round = rnd;
+        memset(params, 0, sizeof(params));
+        int32_t planning = 0;
+        if (ue5.invoke(round_sub, "IsPlanningPhase", params, 16)) memcpy(&planning, params, 4);
+        out.status = planning ? "[alune] in-game, planning phase" : "[alune] in-game";
+        memset(params, 0, sizeof(params));
+        int32_t aug = 0;
+        if (ue5.invoke(round_sub, "IsInAugmentSelection", params, 16)) memcpy(&aug, params, 4);
+        out.augment_offered = aug != 0;
+        memset(params, 0, sizeof(params));
+        int32_t armory = 0;
+        if (ue5.invoke(round_sub, "IsInArmorySelection", params, 16)) memcpy(&armory, params, 4);
+        (void)armory; // armory phase tracked for later sell/slot logic
+    }
+    uint64_t aug_sub = ue5.find_object("TFTAugmentPlayerSubsystem");
+    if (aug_sub) {
+        // AugmentChoiceInstances non-empty means an augment choice is live.
+        int off = -1;
+        if (ue5.find_property(aug_sub, "AugmentChoiceInstances", off) && off >= 0) {
+            bool ok2 = false;
+            uint64_t arr = ue5.read64_pub(aug_sub + off, ok2);
+            out.augment_offered = out.augment_offered || (ok2 && arr != 0);
+        }
+    }
+    uint64_t game_state = ue5.find_object("GameState");
+    if (game_state) {
+        int off = -1;
+        if (ue5.find_property(game_state, "Carousels", off) && off >= 0) {
+            bool ok2 = false;
+            uint64_t arr = ue5.read64_pub(game_state + off, ok2);
+            out.in_carousel = ok2 && arr != 0; // active carousel object present
+        }
+    }
+    cached = out;
     return true;
 }
 
@@ -196,6 +268,7 @@ bool IOSBackend::rpc(RpcId cmd, int arg0) {
     case RpcId::AugmentChoiceReroll: cls = "TFTAugmentChoiceInstance"; fn = "Server_AugmentChoiceReroll"; break;
     case RpcId::ArmoryChoiceSelect:  cls = "TFTArmoryChoiceInstance"; fn = "Server_ArmoryChoiceSelect"; break;
     case RpcId::MoveActor:           cls = "TFTActor"; fn = "Server_MoveActor"; break;
+    case RpcId::MoveTactician:       cls = "TFTTacticianPlayer"; fn = "Server_MoveTactician"; break;
     case RpcId::EquipItem:           cls = "TFTActor"; fn = "Server_EquipItem"; break;
     }
     if (!cls || !fn) return false;

@@ -56,6 +56,24 @@ public:
     // Invoke a UFunction via the discovered ProcessEvent vtable slot.
     bool call_function(uintptr_t uobject, const char* fn_name, int int_arg);
 
+    // ---- Extended API (cosmetics engine + snapshot reads) ----
+    // ProcessEvent with a caller-built param buffer (returns false if bridge
+    // is not ready or the function cannot be resolved). Params must stay
+    // <= 256 bytes and zero-initialised by the caller.
+    bool invoke(uintptr_t uobject, const char* fn_name, void* params, uint32_t size);
+    // UFunction address + ProcessEvent for callers that cache fn pointers.
+    uintptr_t pe_address(uintptr_t uobject) const;
+    // Property discovery: walk UClass children for an FProperty by name and
+    // return {found, offset} using the probed FProperty.Offset_Internal.
+    bool find_property(uintptr_t uobject, const char* prop_name, int& out_offset) const;
+    // Copy a property's value (<= 64 bytes) from a UObject. Struct-returning
+    // properties are read as raw bytes at the discovered offset.
+    bool get_prop(uintptr_t uobject, const char* prop_name, void* out, uint32_t size);
+    bool set_prop(uintptr_t uobject, const char* prop_name, const void* in, uint32_t size);
+    bool prop_ready() const { return prop_off_ > 0; }
+    // Raw pointer read at +offset, for callers composing larger struct reads.
+    uint64_t read64_pub(uint64_t addr, bool& ok) const { return read64(addr, ok); }
+
 private:
     UE5Bridge() {}
     bool scan_image();
@@ -76,6 +94,7 @@ private:
 
     UE5ProbeResult res_;
     bool probed_ = false;
+    int prop_off_ = -1;           // FProperty.Offset_Internal discovered from UClass Object
     uint64_t header_ = 0;
     uint64_t func_starts_ = 0;
     uint32_t func_starts_count_ = 0;

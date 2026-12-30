@@ -39,6 +39,7 @@
 #import "alune/alune_ios_backend.hpp"
 #import "alune/manual_bridge.hpp"
 #import "alune/mod_features.hpp"
+#import "alune/cosmetics.hpp"
 // #import <WebKit/WebKit.h> // REMOVED: media feature removed
 
 #pragma mark - Passthrough views (names seen in binary)
@@ -85,12 +86,34 @@ static void TFTWeaveStyleView(UIView *view, CGFloat radius) {
 }
 
 static CGPoint TFTWeaveSavedCenter(NSString *key, CGPoint fallback) {
-    NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:key];
+    // Current keys are tftmod.v3.iconX/iconY and tftmod.v3.floatX/floatY
+    // (seen in the dylib); the old combined-point keys are still honoured so
+    // users upgrading from earlier reconstructions keep their layout.
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    if ([key isEqualToString:@"tftmod.iconCenter"] || [key isEqualToString:@"tftmod.floatBarCenter"]) {
+        NSString *xKey = [key isEqualToString:@"tftmod.iconCenter"] ? @"tftmod.v3.iconX" : @"tftmod.v3.floatX";
+        NSString *yKey = [key isEqualToString:@"tftmod.iconCenter"] ? @"tftmod.v3.iconY" : @"tftmod.v3.floatY";
+        id vx = [ud objectForKey:xKey], vy = [ud objectForKey:yKey];
+        if (vx && vy) return CGPointMake([vx floatValue], [vy floatValue]);
+    }
+    NSString *saved = [ud stringForKey:key];
     if (saved.length) {
         CGPoint c = CGPointFromString(saved);
         if (isfinite(c.x) && isfinite(c.y) && c.x > 0 && c.y > 0) return c;
     }
     return fallback;
+}
+
+static void TFTWeaveSaveCenter(NSString *key, CGPoint c) {
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    if ([key isEqualToString:@"tftmod.iconCenter"]) {
+        [ud setFloat:(float)c.x forKey:@"tftmod.v3.iconX"];
+        [ud setFloat:(float)c.y forKey:@"tftmod.v3.iconY"];
+    } else if ([key isEqualToString:@"tftmod.floatBarCenter"]) {
+        [ud setFloat:(float)c.x forKey:@"tftmod.v3.floatX"];
+        [ud setFloat:(float)c.y forKey:@"tftmod.v3.floatY"];
+    }
+    [ud synchronize];
 }
 
 #pragma mark - ImGui OpenGL ES surface (CAEAGLLayer)
@@ -442,6 +465,7 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     // Alune Auto decision loop: lightweight 2s timer, active even while the
     // ImGui menu is hidden (no render work when disabled).
     alune::auto_engine(); // load persisted config once
+    alune::Cosmetics::shared().load_persisted();
     self.aluneTimer = [NSTimer scheduledTimerWithTimeInterval:2.0
                                                       target:self
                                                     selector:@selector(aluneTick:)
@@ -467,6 +491,8 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
         alune::save_config(eng.config());
         eng.reset();
     }
+    // Cosmetics re-apply (tactician/arena reappear between stages/scenes).
+    alune::Cosmetics::shared().tick();
     auto &mf = alune::ModFeatures::shared();
     // Keep the device awake while auto is running or keepAwake is explicitly set.
     @autoreleasepool {
@@ -528,8 +554,7 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     v.center = c;
     [pan setTranslation:CGPointZero inView:self.root];
     if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled) {
-        [NSUserDefaults.standardUserDefaults setObject:NSStringFromCGPoint(c) forKey:@"tftmod.iconCenter"];
-        [NSUserDefaults.standardUserDefaults synchronize];
+        TFTWeaveSaveCenter(@"tftmod.iconCenter", c);
     }
 }
 
@@ -584,6 +609,27 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     for (UIButton *b in @[self.floatAssistBtn, self.floatSuggestBtn, self.floatRollBtn, self.floatLvlBtn, self.floatMenuBtn, self.floatFoldBtn]) {
         [bar addSubview:b];
     }
+
+    // Float hint bubble next to the Menu button ("Gợi ý nổi cạnh nút Menu",
+    // key tftmod.floatHintEnabled). Shows the last status line so the user
+    // sees what the mod did without opening the panel.
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"tftmod.floatHintEnabled"]) {
+        UIView *bubble = [[UIView alloc] initWithFrame:CGRectZero];
+        bubble.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.92];
+        bubble.layer.cornerRadius = 8;
+        bubble.layer.borderWidth = 1;
+        bubble.layer.borderColor = TFTWeaveBorder().CGColor;
+        bubble.userInteractionEnabled = NO;
+        bubble.tag = 0x48494E54; // 'HINT'
+        UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectZero];
+        lbl.tag = 1;
+        lbl.font = [UIFont systemFontOfSize:10];
+        lbl.textColor = TFTWeaveText();
+        lbl.numberOfLines = 2;
+        [bubble addSubview:lbl];
+        [parent addSubview:bubble];
+        self.floatHintBubble = bubble;
+    }
     [self layoutFloatBar];
     CGPoint defCenter = CGPointMake(CGRectGetMidX(bar.frame), CGRectGetMidY(bar.frame));
     bar.center = TFTWeaveSavedCenter(@"tftmod.floatBarCenter", defCenter);
@@ -622,8 +668,7 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     v.center = c;
     [pan setTranslation:CGPointZero inView:self.root];
     if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled) {
-        [NSUserDefaults.standardUserDefaults setObject:NSStringFromCGPoint(c) forKey:@"tftmod.floatBarCenter"];
-        [NSUserDefaults.standardUserDefaults synchronize];
+        TFTWeaveSaveCenter(@"tftmod.floatBarCenter", c);
     }
 }
 
@@ -651,6 +696,29 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     f.size.width = x - 6.f + (compact ? 8.f : 2.f);
     f.size.height = 44;
     self.floatBar.frame = f;
+
+    // Float hint bubble sits right of the bar, vertically centered.
+    if (self.floatHintBubble) {
+        UIView *lbl = [self.floatHintBubble viewWithTag:1];
+        NSString *text = self.statusLabel.text ?: @"";
+        if (text.length) {
+            UIFont *font = [UIFont systemFontOfSize:10];
+            CGFloat maxW = 180.f;
+            CGRect r = [text boundingRectWithSize:CGSizeMake(maxW, CGFLOAT_MAX)
+                                          options:NSStringDrawingUsesLineFragmentOrigin
+                                       attributes:@{NSFontAttributeName: font}
+                                          context:nil];
+            CGSize sz = CGSizeMake(ceil(r.size.width) + 16.f, ceil(r.size.height) + 10.f);
+            CGFloat bx = CGRectGetMaxX(f) + 6.f;
+            CGFloat by = CGRectGetMidY(f) - sz.height / 2.f;
+            self.floatHintBubble.frame = CGRectMake(bx, by, sz.width, sz.height);
+            lbl.frame = CGRectMake(8, 4, sz.width - 16, sz.height - 8);
+            ((UILabel *)lbl).text = text;
+            self.floatHintBubble.hidden = NO;
+        } else {
+            self.floatHintBubble.hidden = YES;
+        }
+    }
 }
 
 - (void)syncFloatBar { [self layoutFloatBar]; }
@@ -1130,6 +1198,7 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     }
     self.statusLabel.text = text;
     self.statusLabel.textColor = ok ? UIColor.systemGreenColor : UIColor.systemOrangeColor;
+    if (self.floatHintBubble) [self layoutFloatBar]; // refresh hint bubble text/size
     [self addLog:text color:self.statusLabel.textColor];
 }
 

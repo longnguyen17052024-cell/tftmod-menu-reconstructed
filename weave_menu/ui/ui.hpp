@@ -49,9 +49,13 @@ namespace ui {
 
 	inline int cur_tab = 0;
 	inline int next_tab = 0;
+	// TFTMod tabs (subtab order = page order added via add_page below).
 	inline std::vector< tab_t > tabs = {
-		{ ICON_FA_CROSSHAIRS, "Assist", { } },
-		{ ICON_FA_GEAR, "Manual", { } }
+		{ ICON_FA_HANDS_HOLDING, "Assist", { } },
+		{ ICON_FA_TERMINAL,      "Manual", { } },
+		{ ICON_FA_CROWN,         "Comp",   { } },
+		{ ICON_FA_PALETTE,       "Skin",   { } },
+		{ ICON_FA_SCROLL,        "Log",    { } },
 	};
 	void tab( int num );
 	void subtab( int num, int tab_num );
