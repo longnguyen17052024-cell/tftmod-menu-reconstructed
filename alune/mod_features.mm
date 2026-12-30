@@ -736,8 +736,8 @@ void ModFeatures::reload_cofi_meta() {
                         f.cofi_status_ = "Cofi: package byte size mismatch";
                         return;
                     }
-                    f->apply_cofi_package(raw, sha.UTF8String ? sha.UTF8String : "",
-                                          tag.UTF8String ? tag.UTF8String : "");
+                    ModFeatures::shared().apply_cofi_package(raw, sha.UTF8String ? sha.UTF8String : "",
+                                                             tag.UTF8String ? tag.UTF8String : "");
                 });
             }
         });
@@ -905,19 +905,19 @@ void ModFeatures::refresh_portraits() {
         if (cdata.length) {
             id root = [NSJSONSerialization JSONObjectWithData:cdata options:0 error:nil];
             NSDictionary* champs = [root isKindOfClass:[NSDictionary class]] ? root[@"data"] : nil;
-            self->finish_portraits(ver, locale, champs, cdata);
+            finish_portraits(ver, locale, champs, cdata);
         } else {
             NSString* url = [NSString stringWithFormat:
                 @"https://ddragon.leagueoflegends.com/cdn/%@/data/%@/tft-champion.json", ver, locale];
             fetch_json(url.UTF8String, dataPath, ^(NSData* d, NSError* e) {
                 if (e || !d.length) {
-                    ModFeatures::shared().portraits_status_ = "Portraits: fetch failed";
+                    portraits_status_ = "Portraits: fetch failed";
                     [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"tftmod.portraitsOK"];
                     return;
                 }
                 id root = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
                 NSDictionary* champs = [root isKindOfClass:[NSDictionary class]] ? root[@"data"] : nil;
-                self->finish_portraits(ver, locale, champs, d);
+                finish_portraits(ver, locale, champs, d);
             });
         }
     }
