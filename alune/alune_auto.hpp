@@ -73,6 +73,10 @@ struct Config {
     int buy_xp_chance = 50;            // percent per decision (Alune chances.buy_xp)
     bool surrender_early = false;      // after round 3-1 (Alune surrender_early)
     int surrender_random_delay = 0;    // seconds
+    int min_gold = 0;                  // tftmod.v3.minGold: keep gold reserve when rolling
+    int max_games = 0;                 // tftmod.v3.maxGames: 0 = unlimited
+    double max_hours = 0.0;            // tftmod.v3.maxHours: 0 = unlimited
+    std::string custom_comp;           // tftmod.customComp
     std::vector<std::string> traits;   // Alune traits: shop cards matching these are bought
 
     static Config defaults();
@@ -100,6 +104,7 @@ struct Snapshot {
     bool first_place_visible = false;
     int  round = 0;
     int  stage = 0;
+    int  gold = -1;            // -1 when UE5 bridge does not expose gold
     // trait tags per shop slot (index 0..4), empty when unknown
     std::vector<std::string> shop_slot_traits;
     std::string status;
@@ -124,6 +129,7 @@ public:
     void tick();                 // non-blocking; call from the overlay timer
     void reset();                // stop pending in-game / queue sequences
     int games_played() const { return games_played_; }
+    bool stopped_by_limit() const { return stopped_by_limit_; }
 
 private:
     enum class Phase { Idle, Queue, InGame, SurrenderWait };
@@ -136,7 +142,9 @@ private:
     double queue_since_ = 0.0;
     double action_after_ = 0.0;
     double surrender_after_ = 0.0;
+    double enabled_since_ = 0.0;
     bool   queued_from_lobby_ = false;
+    bool   stopped_by_limit_ = false;
 
     void take_app_decision(const Snapshot& s);
     void take_game_decision(const Snapshot& s);

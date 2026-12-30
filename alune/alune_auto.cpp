@@ -25,6 +25,7 @@ Engine::Engine(Backend& backend) : backend_(backend), cfg_(Config::defaults()) {
 void Engine::reset() {
     phase_ = Phase::Idle;
     queued_from_lobby_ = false;
+    stopped_by_limit_ = false;
     action_after_ = 0.0;
     surrender_after_ = 0.0;
     queue_since_ = 0.0;
@@ -54,6 +55,20 @@ static bool contains_trait(const std::string& haystack, const std::string& needl
 void Engine::tick() {
     const double now = backend_.now();
     if (!cfg_.enabled || cfg_.paused || !cfg_.play_next_game) return;
+    if (enabled_since_ == 0.0) enabled_since_ = now;
+    // Stop conditions seen in tftmod.dylib: tftmod.v3.maxGames / tftmod.v3.maxHours
+    if (cfg_.max_games > 0 && games_played_ >= cfg_.max_games) {
+        cfg_.enabled = false;
+        stopped_by_limit_ = true;
+        backend_.log("[alune] stop: maxGames reached (" + std::to_string(games_played_) + ")");
+        return;
+    }
+    if (cfg_.max_hours > 0.0 && (now - enabled_since_) >= cfg_.max_hours * 3600.0) {
+        cfg_.enabled = false;
+        stopped_by_limit_ = true;
+        backend_.log("[alune] stop: maxHours reached");
+        return;
+    }
     // Alune's loop()/take_app_decision() polls every ~2 s.
     if (now - last_tick_ < 1.5) return;
     last_tick_ = now;
@@ -210,7 +225,8 @@ void Engine::take_game_decision(const Snapshot& s) {
         return;
     }
 
-    if (s.can_buy_xp && rand_int(1, 100) <= cfg_.buy_xp_chance) {
+    bool reserve_gold = cfg_.min_gold > 0 && s.gold >= 0 && s.gold < cfg_.min_gold;
+    if (s.can_buy_xp && !reserve_gold && rand_int(1, 100) <= cfg_.buy_xp_chance) {
         backend_.log("[alune] buy XP");
         if (s.backend_ready) backend_.rpc(RpcId::ShopExp, 0);
         else backend_.tap(ButtonId::BuyXP);

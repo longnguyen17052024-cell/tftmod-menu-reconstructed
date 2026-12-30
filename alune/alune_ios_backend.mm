@@ -224,6 +224,11 @@ void load_config(Engine& engine) {
     if ([ud objectForKey:@"alune.buyXpChance"]) c.buy_xp_chance = (int)[ud integerForKey:@"alune.buyXpChance"];
     if ([ud objectForKey:@"alune.surrenderEarly"]) c.surrender_early = [ud boolForKey:@"alune.surrenderEarly"];
     if ([ud objectForKey:@"alune.surrenderDelay"]) c.surrender_random_delay = (int)[ud integerForKey:@"alune.surrenderDelay"];
+    if ([ud objectForKey:@"tftmod.v3.minGold"]) c.min_gold = (int)[ud integerForKey:@"tftmod.v3.minGold"];
+    if ([ud objectForKey:@"tftmod.v3.maxGames"]) c.max_games = (int)[ud integerForKey:@"tftmod.v3.maxGames"];
+    if ([ud objectForKey:@"tftmod.v3.maxHours"]) c.max_hours = [ud doubleForKey:@"tftmod.v3.maxHours"];
+    NSString *cc = [ud stringForKey:@"tftmod.customComp"];
+    if (cc.length) c.custom_comp = cc.UTF8String;
     NSString *traits = [ud stringForKey:@"alune.traits"];
     if (traits.length) {
         c.traits.clear();
@@ -249,6 +254,11 @@ void save_config(const Config& cfg) {
         if (i) joined += ",";
         joined += cfg.traits[i];
     }
+    [ud setInteger:cfg.min_gold forKey:@"tftmod.v3.minGold"];
+    [ud setInteger:cfg.max_games forKey:@"tftmod.v3.maxGames"];
+    [ud setDouble:cfg.max_hours forKey:@"tftmod.v3.maxHours"];
+    if (!cfg.custom_comp.empty())
+        [ud setObject:[NSString stringWithUTF8String:cfg.custom_comp.c_str()] forKey:@"tftmod.customComp"];
     [ud setObject:[NSString stringWithUTF8String:joined.c_str()] forKey:@"alune.traits"];
     [ud synchronize];
 }

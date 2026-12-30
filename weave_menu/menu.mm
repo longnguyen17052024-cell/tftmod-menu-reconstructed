@@ -77,9 +77,24 @@ void initialize( ) {
 static bool g_assistItems = true, g_assistSell = true, g_assistBoard = true, g_assistLoot = true;
 static bool g_autoFlex = false, g_unlockPlan = false, g_floatHint = true;
 static int  g_floor = 3, g_style = 0, g_level = 3, g_max_level = 10;
+static int  g_min_gold = 0, g_max_games = 0, g_max_hours = 0;
+static bool g_hide_capture = false, g_keep_awake = false;
 static char g_search[64] = "";
 static char g_comp_name[80] = "";
 static char g_auto_targets[128] = "";
+static char g_manual_goals[160] = "";
+static char g_work[96] = "";
+static int  g_goal_idx = 0;
+
+static void sync_alune_limits( ) {
+    auto& eng = alune::auto_engine( );
+    auto cfg = eng.config( );
+    cfg.min_gold = g_min_gold;
+    cfg.max_games = g_max_games;
+    cfg.max_hours = (double)g_max_hours;
+    eng.set_config( cfg );
+    alune::save_config( cfg );
+}
 
 static void load_settings( ) {
     NSUserDefaults* ud = NSUserDefaults.standardUserDefaults;
@@ -90,13 +105,32 @@ static void load_settings( ) {
     g_autoFlex     = [ud boolForKey:@"tftmod.autoFlexEnabled"];
     g_unlockPlan   = [ud boolForKey:@"tftmod.unlockPlanEnabled"];
     g_floatHint    = [ud boolForKey:@"tftmod.floatHintEnabled"];
+    g_hide_capture = [ud boolForKey:@"tftmod.v3.hideCapture"];
+    g_keep_awake   = [ud boolForKey:@"tftmod.v3.keepAwake"];
     g_max_level    = (int)[ud integerForKey:@"tftmod.v3.maxLevel"];
     if ( g_max_level < 5 || g_max_level > 12 ) g_max_level = 10;
+    g_min_gold     = (int)[ud integerForKey:@"tftmod.v3.minGold"];
+    g_max_games    = (int)[ud integerForKey:@"tftmod.v3.maxGames"];
+    g_max_hours    = (int)[ud integerForKey:@"tftmod.v3.maxHours"];
     NSString* comp = [ud stringForKey:@"tftmod.v3.comp"];
     snprintf( g_comp_name, sizeof( g_comp_name ), "%s", comp.UTF8String ?: "" );
+    NSString* custom = [ud stringForKey:@"tftmod.customComp"];
+    if ( !custom.length ) custom = comp;
+    snprintf( g_comp_name, sizeof( g_comp_name ), "%s", custom.UTF8String ?: "" );
     NSString* targets = [ud stringForKey:@"tftmod.auto.targets"];
     snprintf( g_auto_targets, sizeof( g_auto_targets ), "%s", targets.UTF8String ?: "" );
+    NSString* goals = [ud stringForKey:@"tftmod.manualGoals"];
+    snprintf( g_manual_goals, sizeof( g_manual_goals ), "%s", goals.UTF8String ?: "" );
+    NSString* work = [ud stringForKey:@"tftmod.work"];
+    snprintf( g_work, sizeof( g_work ), "%s", work.UTF8String ?: "" );
+    g_floor = [ud integerForKey:@"tftmod.manualFloor2"];
+    g_style = [ud integerForKey:@"tftmod.manualStarUp"];
+    g_level = [ud integerForKey:@"tftmod.manualLevel"];
+    if ( g_floor < 0 || g_floor > 5 ) g_floor = 3;
+    if ( g_style < 0 || g_style > 1 ) g_style = 0;
+    if ( g_level < 0 || g_level > 6 ) g_level = 3;
     alune::ModFeatures::shared( );
+    sync_alune_limits( );
 }
 
 static void save_bool( NSString* key, bool v ) {
@@ -308,7 +342,18 @@ static void draw_assist_settings() {
     if (ImGui::Checkbox("Auto flex", &g_autoFlex)) save_bool(@"tftmod.autoFlexEnabled", g_autoFlex);
     if (ImGui::Checkbox("Unlock plan", &g_unlockPlan)) save_bool(@"tftmod.unlockPlanEnabled", g_unlockPlan);
     if (ImGui::Checkbox("Float hints", &g_floatHint)) save_bool(@"tftmod.floatHintEnabled", g_floatHint);
+    if (ImGui::Checkbox("Hide on capture", &g_hide_capture)) {
+        save_bool(@"tftmod.v3.hideCapture", g_hide_capture);
+        alune::ModFeatures::shared().set_hide_capture(g_hide_capture);
+    }
+    if (ImGui::Checkbox("Keep awake", &g_keep_awake)) {
+        save_bool(@"tftmod.v3.keepAwake", g_keep_awake);
+        alune::ModFeatures::shared().set_keep_awake(g_keep_awake);
+    }
     if (ImGui::SliderInt("Max level", &g_max_level, 5, 12)) save_int(@"tftmod.v3.maxLevel", g_max_level);
+    if (ImGui::SliderInt("Min gold", &g_min_gold, 0, 30)) { save_int(@"tftmod.v3.minGold", g_min_gold); sync_alune_limits(); }
+    if (ImGui::SliderInt("Max games", &g_max_games, 0, 50)) { save_int(@"tftmod.v3.maxGames", g_max_games); sync_alune_limits(); }
+    if (ImGui::SliderInt("Max hours", &g_max_hours, 0, 24)) { save_int(@"tftmod.v3.maxHours", g_max_hours); sync_alune_limits(); }
 }
 
 // MetaTFT comps + Data Dragon + portraits (from TFTModMetaFetch/TFTModDDragon/TFTModPortraits)
@@ -317,9 +362,13 @@ static void draw_meta_comps() {
     ImGui::Separator( );
     ImGui::TextDisabled( "MetaTFT / Data Dragon" );
     if ( ImGui::Button( "Reload Meta", { ImGui::CalcItemWidth( ), 28 } ) ) mf.reload_meta( );
+    if ( ImGui::Button( "Cofi Meta (schema=2)", { ImGui::CalcItemWidth( ), 28 } ) ) mf.reload_cofi_meta( );
+    if ( ImGui::Button( "Meta Extras", { ImGui::CalcItemWidth( ), 28 } ) ) mf.refresh_meta_extra( );
     if ( ImGui::Button( "Refresh DDragon", { ImGui::CalcItemWidth( ), 28 } ) ) mf.refresh_ddragon( );
     if ( ImGui::Button( "Refresh Portraits", { ImGui::CalcItemWidth( ), 28 } ) ) mf.refresh_portraits( );
     ImGui::TextWrapped( "%s", mf.meta_status( ).c_str( ) );
+    ImGui::TextWrapped( "%s", mf.cofi_status( ).c_str( ) );
+    ImGui::TextWrapped( "%s", mf.extra_status( ).c_str( ) );
     ImGui::TextWrapped( "%s", mf.ddragon_status( ).c_str( ) );
     ImGui::TextWrapped( "%s", mf.portraits_status( ).c_str( ) );
     ImGui::InputText( "Comp filter", g_search, sizeof( g_search ) );
@@ -339,6 +388,20 @@ static void draw_meta_comps() {
         if ( ImGui::Selectable( line, false ) ) {
             snprintf( g_comp_name, sizeof( g_comp_name ), "%s", c.name.c_str( ) );
             save_string( @"tftmod.v3.comp", g_comp_name );
+            save_string( @"tftmod.customComp", g_comp_name );
+            auto* full = mf.find_comp( c.name );
+            if ( full ) {
+                if ( !full->items.empty( ) ) {
+                    char ib[240];
+                    snprintf( ib, sizeof( ib ), "Items: %s", full->items.c_str( ) );
+                    mf.append_log( ib );
+                }
+                if ( !full->augments.empty( ) ) {
+                    char ab[240];
+                    snprintf( ab, sizeof( ab ), "Augments: %s", full->augments.c_str( ) );
+                    mf.append_log( ab );
+                }
+            }
             if ( !c.traits.empty( ) ) {
                 std::string t = c.traits;
                 size_t p = 0;
@@ -361,8 +424,17 @@ static void draw_meta_comps() {
         ++shown;
     }
     ImGui::InputText( "Custom comp", g_comp_name, sizeof( g_comp_name ) );
-    if ( ImGui::Button( "Save Comp", { ImGui::CalcItemWidth( ), 26 } ) )
+    if ( ImGui::Button( "Save Comp", { ImGui::CalcItemWidth( ), 26 } ) ) {
         save_string( @"tftmod.v3.comp", g_comp_name );
+        save_string( @"tftmod.customComp", g_comp_name );
+        auto& eng = alune::auto_engine( );
+        auto cfg = eng.config( );
+        cfg.custom_comp = g_comp_name;
+        eng.set_config( cfg );
+        alune::save_config( cfg );
+    }
+    if ( ImGui::InputText( "Work tag", g_work, sizeof( g_work ) ) )
+        save_string( @"tftmod.work", g_work );
 }
 
 // Command log + diagnostic links (includes ResourceManager.dylib's Telegram feature)
@@ -371,10 +443,26 @@ static void draw_tools_log() {
     ImGui::Separator( );
     ImGui::TextDisabled( "Tools & Log" );
     ImGui::TextWrapped( "Last: %s | %s", mf.last_command( ).c_str( ), alune::ManualBridge::last_result( ).c_str( ) );
+    ImGui::TextWrapped( "Thermal: %d | Docs: %s", mf.thermal_state( ), mf.docs_dir( ).c_str( ) );
     if ( ImGui::Button( "Telegram (Ogios)", { ImGui::CalcItemWidth( ), 26 } ) ) mf.open_telegram( );
     if ( ImGui::Button( "MetaTFT", { ImGui::CalcItemWidth( ), 26 } ) ) mf.open_url( "https://metatft.com" );
     if ( ImGui::Button( "Data Dragon", { ImGui::CalcItemWidth( ), 26 } ) )
         mf.open_url( "https://ddragon.leagueoflegends.com" );
+    if ( ImGui::Button( "Share Log", { ImGui::CalcItemWidth( ), 26 } ) ) mf.share_log( );
+    if ( ImGui::Button( "Copy Log", { ImGui::CalcItemWidth( ), 26 } ) ) mf.copy_log( );
+    if ( ImGui::Button( "Diag", { ImGui::CalcItemWidth( ), 26 } ) )
+        alune::ManualBridge::post( "diag" );
+    if ( mf.has_diag( ) ) ImGui::TextWrapped( "Diag: %s", mf.last_diag( ).c_str( ) );
+    if ( ImGui::Button( "Quick Pause", { ImGui::CalcItemWidth( ), 26 } ) )
+        alune::ManualBridge::post( "quickPause" );
+    if ( ImGui::Button( "Enable All", { ImGui::CalcItemWidth( ), 26 } ) )
+        alune::ManualBridge::post( "enableAll" );
+    if ( ImGui::Button( "Reset Layout", { ImGui::CalcItemWidth( ), 26 } ) )
+        alune::ManualBridge::post( "resetLayout" );
+    if ( ImGui::Button( "Reset Defaults", { ImGui::CalcItemWidth( ), 26 } ) ) {
+        alune::ManualBridge::post( "resetDefaults" );
+        load_settings( );
+    }
     if ( ImGui::Button( "Clear Log", { ImGui::CalcItemWidth( ), 26 } ) )
         alune::ManualBridge::last_result( ) = "ready";
     ImGui::TextWrapped( "%s", mf.command_log( ).c_str( ) );
@@ -487,6 +575,34 @@ void register_pages( ) {
                 cmd_button( "Accept", "accept" );
                 cmd_button( "Surrender", "surrender" );
                 cmd_button( "Suggest", "suggest" );
+                static const char* goal_names[] = { "Star up", "Board", "Consumables",
+                                                    "PureFlexV4", "Unlock plan", "Tactical",
+                                                    "Armory", "Loot", "Carousel" };
+                static const char* goal_cmds[]  = { "starUp", "board", "consumables",
+                                                    "pureFlexV4", "unlockPlan", "tactical",
+                                                    "armory", "loot", "carousel" };
+                ImGui::Separator( );
+                ImGui::TextDisabled( "Quick actions" );
+                if ( ImGui::Button( "Cycle Goal", { ImGui::CalcItemWidth( ), 26 } ) ) {
+                    g_goal_idx = ( g_goal_idx + 1 ) % IM_ARRAYSIZE( goal_names );
+                    snprintf( g_manual_goals, sizeof( g_manual_goals ), "%s", goal_names[g_goal_idx] );
+                    save_string( @"tftmod.manualGoals", g_manual_goals );
+                    save_int( @"tftmod.manualFloor2", g_floor );
+                    save_int( @"tftmod.manualStarUp", g_style );
+                    save_int( @"tftmod.manualLevel", g_level );
+                    alune::ModFeatures::shared().append_log( std::string( "cycleGoal: " ) + g_manual_goals );
+                }
+                if ( ImGui::Button( "Save Goals", { ImGui::CalcItemWidth( ), 26 } ) ) {
+                    save_string( @"tftmod.manualGoals", g_manual_goals );
+                    save_int( @"tftmod.manualFloor2", g_floor );
+                    save_int( @"tftmod.manualStarUp", g_style );
+                    save_int( @"tftmod.manualLevel", g_level );
+                    alune::ModFeatures::shared().append_log( "saveManualGoals" );
+                }
+                ImGui::InputText( "Goals", g_manual_goals, sizeof( g_manual_goals ) );
+                ImGui::TextWrapped( "Goal: %s", goal_names[g_goal_idx % IM_ARRAYSIZE( goal_names )] );
+                cmd_button( goal_cmds[g_goal_idx % IM_ARRAYSIZE( goal_cmds )],
+                            goal_cmds[g_goal_idx % IM_ARRAYSIZE( goal_cmds )] );
                 ImGui::TextWrapped( "Status: %s", alune::ManualBridge::last_result( ).c_str( ) );
             }
             ui::end_child( );

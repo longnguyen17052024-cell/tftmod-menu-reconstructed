@@ -38,6 +38,7 @@
 #import "menu.h"
 #import "alune/alune_ios_backend.hpp"
 #import "alune/manual_bridge.hpp"
+#import "alune/mod_features.hpp"
 // #import <WebKit/WebKit.h> // REMOVED: media feature removed
 
 #pragma mark - Passthrough views (names seen in binary)
@@ -451,7 +452,46 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
 }
 
 - (void)aluneTick:(NSTimer *)timer {
-    alune::auto_engine().tick();
+    (void)timer;
+    // 60s tick-stall watchdog (seen in tftmod.dylib: showTickStall / scheduleFastTick:)
+    static NSDate *lastTickDate = nil;
+    NSDate *nowDate = [NSDate date];
+    if (lastTickDate && [nowDate timeIntervalSinceDate:lastTickDate] > 60.0) {
+        alune::ModFeatures::shared().report_tick_stall([nowDate timeIntervalSinceDate:lastTickDate]);
+    }
+    lastTickDate = nowDate;
+
+    alune::Engine &eng = alune::auto_engine();
+    eng.tick();
+    if (eng.stopped_by_limit()) {
+        alune::save_config(eng.config());
+        eng.reset();
+    }
+    auto &mf = alune::ModFeatures::shared();
+    // Keep the device awake while auto is running or keepAwake is explicitly set.
+    @autoreleasepool {
+        [UIApplication sharedApplication].idleTimerDisabled =
+            (eng.config().enabled || mf.keep_awake()) ? YES : NO;
+    }
+    // Periodic on-disk diagnostics (Documents/tft-mod/state.txt + diag.txt)
+    static int diagCounter = 0;
+    if (++diagCounter >= 15) {
+        diagCounter = 0;
+        char buf[512];
+        snprintf(buf, sizeof(buf),
+                 "auto=%d paused=%d games=%d enabled=%s board=%d thermal=%d\n"
+                 "meta=%s\ncofi=%s\nddragon=%s\nportraits=%s\n"
+                 "last=%s | %s\n",
+                 eng.config().enabled ? 1 : 0, eng.config().paused ? 1 : 0,
+                 eng.games_played(), [[AluneIOSBridge shared] ue5Ready] ? "YES" : "NO",
+                 [[AluneIOSBridge shared] inGameDetected] ? 1 : 0,
+                 mf.thermal_state(),
+                 mf.meta_status().c_str(), mf.cofi_status().c_str(),
+                 mf.ddragon_status().c_str(), mf.portraits_status().c_str(),
+                 mf.last_command().c_str(), alune::ManualBridge::last_result().c_str());
+        mf.write_state(buf);
+        mf.write_diag(buf);
+    }
 }
 
 #pragma mark - Icon / panel visibility (seen: buildIconIn:at:, togglePanel)
@@ -1100,6 +1140,14 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
 
 - (void)renderImGuiFrame {
     if (self.panel.hidden) { self.imguiTimer.fireDate = [NSDate distantFuture]; return; }
+    // applyHideCapture (tftmod.dylib): hide the ImGui surface during screen capture.
+    if (alune::ModFeatures::shared().hide_capture() && [UIScreen mainScreen].isCaptured) {
+        self.glView.hidden = YES;
+        weave_menu::set_visible(false);
+        return;
+    }
+    self.glView.hidden = NO;
+    weave_menu::set_visible(true);
     if (!ImGui::GetCurrentContext()) return;
     if (!self.glReady) return;
 
