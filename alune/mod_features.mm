@@ -247,7 +247,7 @@ void ModFeatures::rotate_logs() const {
         NSFileManager* fm = [NSFileManager defaultManager];
         NSString* log = file_in_docs("log.txt");
         NSDictionary* attr = [fm attributesOfItemAtPath:log error:nil];
-        if (attr && [attr.fileSize unsignedLongLongValue] > 200000) {
+        if (attr && (unsigned long long)attr.fileSize > 200000) {
             NSArray* chain = @[@"log.prev3.txt", @"log.prev2.txt", @"log.prev.txt"];
             for (NSInteger i = (NSInteger)chain.count - 1; i >= 0; --i) {
                 NSString* src = file_in_docs(i == 0 ? "log.txt" : [chain[i-1] UTF8String]);
@@ -736,7 +736,8 @@ void ModFeatures::reload_cofi_meta() {
                         f.cofi_status_ = "Cofi: package byte size mismatch";
                         return;
                     }
-                    [f apply_cofi_package:raw sha_expected:sha.UTF8String tag:tag.UTF8String];
+                    f->apply_cofi_package(raw, sha.UTF8String ? sha.UTF8String : "",
+                                          tag.UTF8String ? tag.UTF8String : "");
                 });
             }
         });
@@ -801,15 +802,15 @@ void ModFeatures::refresh_ddragon() {
                     NSString* locale = @"vi_VN";
                     if (cerr || !cdata.length) {
                         locale = @"en_US";
-                        champUrl = [NSString stringWithFormat:
+                        NSString* champUrl2 = [NSString stringWithFormat:
                             @"https://ddragon.leagueoflegends.com/cdn/%@/data/en_US/tft-champion.json", ver];
-                        fetch_json(champUrl.UTF8String, champPath, ^(NSData* fdata, NSError* ferr) {
+                        fetch_json(champUrl2.UTF8String, champPath, ^(NSData* fdata, NSError* ferr) {
                             if (ferr || !fdata.length) { f.ddragon_status_ = "DDragon: champion data failed"; return; }
-                            [f finish_ddragon:ver locale:locale data:fdata];
+                            f.finish_ddragon(ver, locale, fdata);
                         });
                         return;
                     }
-                    [f finish_ddragon:ver locale:locale data:cdata];
+                    f.finish_ddragon(ver, locale, cdata);
                 });
             });
     }
@@ -904,19 +905,19 @@ void ModFeatures::refresh_portraits() {
         if (cdata.length) {
             id root = [NSJSONSerialization JSONObjectWithData:cdata options:0 error:nil];
             NSDictionary* champs = [root isKindOfClass:[NSDictionary class]] ? root[@"data"] : nil;
-            [self finish_portraits:ver locale:locale champs:champs json:cdata];
+            self->finish_portraits(ver, locale, champs, cdata);
         } else {
             NSString* url = [NSString stringWithFormat:
                 @"https://ddragon.leagueoflegends.com/cdn/%@/data/%@/tft-champion.json", ver, locale];
             fetch_json(url.UTF8String, dataPath, ^(NSData* d, NSError* e) {
                 if (e || !d.length) {
-                    self.portraits_status_ = "Portraits: fetch failed";
+                    ModFeatures::shared().portraits_status_ = "Portraits: fetch failed";
                     [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"tftmod.portraitsOK"];
                     return;
                 }
                 id root = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
                 NSDictionary* champs = [root isKindOfClass:[NSDictionary class]] ? root[@"data"] : nil;
-                [self finish_portraits:ver locale:locale champs:champs json:d];
+                self->finish_portraits(ver, locale, champs, d);
             });
         }
     }
