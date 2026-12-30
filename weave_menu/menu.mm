@@ -325,6 +325,17 @@ bool touch_scroll_begin( float x, float y ) { return ui::touch_scroll_begin( x, 
 bool touch_scroll_move( float x, float y ) { return ui::touch_scroll_move( x, y ); }
 bool touch_scroll_end( ) { return ui::touch_scroll_end( ); }
 
+bool animations_settled( ) {
+    if ( !s_initialized || !ImGui::GetCurrentContext( ) ) return true;
+    // Any delta animation or active/hovered widget means the next frames can
+    // still change pixels; require both the tab and content lerps to be done.
+    if ( ui::anim != ui::anim_dst || ui::content_anim != ui::content_anim_dst ) return false;
+    ImGuiContext& g = *GImGui;
+    if ( g.ActiveId != 0 ) return false;
+    if ( g.HoveredWindow && g.HoveredWindow == ImGui::FindWindowByName( "weave" ) ) return false;
+    return true;
+}
+
 void set_visible( bool v ) { s_menu_visible = v; }
 
 void select_tab( int idx ) {
@@ -379,15 +390,25 @@ static void draw_meta_comps() {
     ImGui::TextWrapped( "%s", mf.ddragon_status( ).c_str( ) );
     ImGui::TextWrapped( "%s", mf.portraits_status( ).c_str( ) );
     ImGui::InputText( "Comp filter", g_search, sizeof( g_search ) );
+    // Pre-lowercase the needle once per frame (was: rebuilt + lowercased per
+    // comp inside the loop, plus a fresh haystack string per comp per frame).
+    char needle[64];
+    size_t needle_n = 0;
+    while ( g_search[needle_n] && needle_n < sizeof( needle ) - 1 ) {
+        needle[needle_n] = (char)tolower( (unsigned char)g_search[needle_n] );
+        ++needle_n;
+    }
+    needle[needle_n] = 0;
     int shown = 0;
     for ( size_t i = 0; i < mf.comps( ).size( ) && shown < 12; ++i ) {
         const auto& c = mf.comps( )[i];
-        if ( g_search[0] ) {
-            std::string hay = c.name + " " + c.traits + " " + c.units;
+        if ( needle[0] ) {
+            char hay[256];
+            snprintf( hay, sizeof( hay ), "%s %s %s", c.name.c_str( ), c.traits.c_str( ), c.units.c_str( ) );
+            bool hit = false;
             for ( char& ch : hay ) ch = (char)tolower( (unsigned char)ch );
-            std::string needle( g_search );
-            for ( char& ch : needle ) ch = (char)tolower( (unsigned char)ch );
-            if ( hay.find( needle ) == std::string::npos ) continue;
+            if ( strstr( hay, needle ) ) hit = true;
+            if ( !hit ) continue;
         }
         char line[180];
         snprintf( line, sizeof( line ), "%s | %s", c.name.c_str( ), c.traits.c_str( ) );
@@ -583,134 +604,113 @@ static void draw_log_page() {
 void register_pages( ) {
     load_settings( );
 
-    // Assist tab
+    // Assist tab — single column: rows stacked full-width.
     ui::add_page( 0, [ ]( ) {
-        ImGui::BeginGroup( ); {
-            ui::begin_child( "Assist", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
-                ImGui::TextDisabled("Assist mode");
-                ImGui::Spacing();
-                draw_assist_settings();
-                draw_meta_comps();
-            }
-            ui::end_child( );
+        ui::begin_child( "Assist", { 0, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
+            ImGui::TextDisabled("Assist mode");
+            ImGui::Spacing();
+            draw_assist_settings();
+            draw_meta_comps();
         }
-        ImGui::EndGroup( );
-        ImGui::SameLine( );
-        ImGui::BeginGroup( ); {
-            ui::begin_child( "Alune Auto", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
-                draw_alune_auto();
-                draw_tools_log();
-            }
-            ui::end_child( );
+        ui::end_child( );
+        ImGui::Spacing();
+        ui::begin_child( "Alune Auto", { 0, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
+            draw_alune_auto();
+            draw_tools_log();
         }
-        ImGui::EndGroup( );
+        ui::end_child( );
     } );
 
-    // Manual tab (Assist settings moved here too)
+    // Manual tab (Assist settings moved here too) — single column rows.
     ui::add_page( 1, [ ]( ) {
-        ImGui::BeginGroup( ); {
-            ui::begin_child( "Manual", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
-                ImGui::InputText( "Search", g_search, sizeof( g_search ) );
-                static const char* floors[] = { "0", "10", "20", "30", "40", "50" };
-                static const char* styles[] = { "C", "+" };
-                static const char* levels[] = { "5", "6", "7", "8", "9", "10", "11" };
-                ImGui::Combo( "Floor", &g_floor, floors, IM_ARRAYSIZE( floors ) );
-                ImGui::Combo( "Style", &g_style, styles, IM_ARRAYSIZE( styles ) );
-                ImGui::Combo( "Level", &g_level, levels, IM_ARRAYSIZE( levels ) );
-                cmd_button( "Pick", "pick" );
-                cmd_button( "Hunt", "hunt" );
-                cmd_button( "Sell junk", "sell_junk" );
-                cmd_button( "Stop", "stop" );
-                cmd_button( "Roll", "roll" );
-                cmd_button( "Buy XP", "buy_xp" );
-                cmd_button( "LevelUp", "level" );
-                cmd_button( "Lock", "lock" );
-                cmd_button( "Queue", "queue" );
-                cmd_button( "Accept", "accept" );
-                cmd_button( "Surrender", "surrender" );
-                cmd_button( "Suggest", "suggest" );
-                static const char* goal_names[] = { "Star up", "Board", "Consumables",
-                                                    "PureFlexV4", "Unlock plan", "Tactical",
-                                                    "Armory", "Loot", "Carousel" };
-                static const char* goal_cmds[]  = { "starUp", "board", "consumables",
-                                                    "pureFlexV4", "unlockPlan", "tactical",
-                                                    "armory", "loot", "carousel" };
-                ImGui::Separator( );
-                ImGui::TextDisabled( "Quick actions" );
-                if ( ImGui::Button( "Cycle Goal", { ImGui::CalcItemWidth( ), 26 } ) ) {
-                    g_goal_idx = ( g_goal_idx + 1 ) % IM_ARRAYSIZE( goal_names );
-                    snprintf( g_manual_goals, sizeof( g_manual_goals ), "%s", goal_names[g_goal_idx] );
-                    save_string( @"tftmod.manualGoals", g_manual_goals );
-                    save_int( @"tftmod.manualFloor2", g_floor );
-                    save_int( @"tftmod.manualStarUp", g_style );
-                    save_int( @"tftmod.manualLevel", g_level );
-                    alune::ModFeatures::shared().append_log( std::string( "cycleGoal: " ) + g_manual_goals );
-                }
-                if ( ImGui::Button( "Save Goals", { ImGui::CalcItemWidth( ), 26 } ) ) {
-                    save_string( @"tftmod.manualGoals", g_manual_goals );
-                    save_int( @"tftmod.manualFloor2", g_floor );
-                    save_int( @"tftmod.manualStarUp", g_style );
-                    save_int( @"tftmod.manualLevel", g_level );
-                    alune::ModFeatures::shared().append_log( "saveManualGoals" );
-                }
-                ImGui::InputText( "Goals", g_manual_goals, sizeof( g_manual_goals ) );
-                ImGui::TextWrapped( "Goal: %s", goal_names[g_goal_idx % IM_ARRAYSIZE( goal_names )] );
-                cmd_button( goal_cmds[g_goal_idx % IM_ARRAYSIZE( goal_cmds )],
-                            goal_cmds[g_goal_idx % IM_ARRAYSIZE( goal_cmds )] );
-                ImGui::TextWrapped( "Status: %s", alune::ManualBridge::last_result( ).c_str( ) );
+        ui::begin_child( "Manual", { 0, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
+            ImGui::InputText( "Search", g_search, sizeof( g_search ) );
+            static const char* floors[] = { "0", "10", "20", "30", "40", "50" };
+            static const char* styles[] = { "C", "+" };
+            static const char* levels[] = { "5", "6", "7", "8", "9", "10", "11" };
+            ImGui::Combo( "Floor", &g_floor, floors, IM_ARRAYSIZE( floors ) );
+            ImGui::Combo( "Style", &g_style, styles, IM_ARRAYSIZE( styles ) );
+            ImGui::Combo( "Level", &g_level, levels, IM_ARRAYSIZE( levels ) );
+            cmd_button( "Pick", "pick" );
+            cmd_button( "Hunt", "hunt" );
+            cmd_button( "Sell junk", "sell_junk" );
+            cmd_button( "Stop", "stop" );
+            cmd_button( "Roll", "roll" );
+            cmd_button( "Buy XP", "buy_xp" );
+            cmd_button( "LevelUp", "level" );
+            cmd_button( "Lock", "lock" );
+            cmd_button( "Queue", "queue" );
+            cmd_button( "Accept", "accept" );
+            cmd_button( "Surrender", "surrender" );
+            cmd_button( "Suggest", "suggest" );
+            static const char* goal_names[] = { "Star up", "Board", "Consumables",
+                                                "PureFlexV4", "Unlock plan", "Tactical",
+                                                "Armory", "Loot", "Carousel" };
+            static const char* goal_cmds[]  = { "starUp", "board", "consumables",
+                                                "pureFlexV4", "unlockPlan", "tactical",
+                                                "armory", "loot", "carousel" };
+            ImGui::Separator( );
+            ImGui::TextDisabled( "Quick actions" );
+            if ( ImGui::Button( "Cycle Goal", { ImGui::CalcItemWidth( ), 26 } ) ) {
+                g_goal_idx = ( g_goal_idx + 1 ) % IM_ARRAYSIZE( goal_names );
+                snprintf( g_manual_goals, sizeof( g_manual_goals ), "%s", goal_names[g_goal_idx] );
+                save_string( @"tftmod.manualGoals", g_manual_goals );
+                save_int( @"tftmod.manualFloor2", g_floor );
+                save_int( @"tftmod.manualStarUp", g_style );
+                save_int( @"tftmod.manualLevel", g_level );
+                alune::ModFeatures::shared().append_log( std::string( "cycleGoal: " ) + g_manual_goals );
             }
-            ui::end_child( );
-        }
-        ImGui::EndGroup( );
-        ImGui::SameLine( );
-        ImGui::BeginGroup( ); {
-            ui::begin_child( "Assist Settings", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
-                ImGui::TextDisabled("Moved from Settings");
-                ImGui::Spacing();
-                draw_assist_settings();
-                ImGui::Separator( );
-                if ( ImGui::InputText( "Auto targets", g_auto_targets, sizeof( g_auto_targets ) ) )
-                    save_string( @"tftmod.auto.targets", g_auto_targets );
-                cmd_button( "Auto On", "auto_on" );
-                cmd_button( "Auto Off", "auto_off" );
-                cmd_button( "Pause / Resume", "pause" );
+            if ( ImGui::Button( "Save Goals", { ImGui::CalcItemWidth( ), 26 } ) ) {
+                save_string( @"tftmod.manualGoals", g_manual_goals );
+                save_int( @"tftmod.manualFloor2", g_floor );
+                save_int( @"tftmod.manualStarUp", g_style );
+                save_int( @"tftmod.manualLevel", g_level );
+                alune::ModFeatures::shared().append_log( "saveManualGoals" );
             }
-            ui::end_child( );
+            ImGui::InputText( "Goals", g_manual_goals, sizeof( g_manual_goals ) );
+            ImGui::TextWrapped( "Goal: %s", goal_names[g_goal_idx % IM_ARRAYSIZE( goal_names )] );
+            cmd_button( goal_cmds[g_goal_idx % IM_ARRAYSIZE( goal_cmds )],
+                        goal_cmds[g_goal_idx % IM_ARRAYSIZE( goal_cmds )] );
+            ImGui::TextWrapped( "Status: %s", alune::ManualBridge::last_result( ).c_str( ) );
         }
-        ImGui::EndGroup( );
+        ui::end_child( );
+        ImGui::Spacing();
+        ui::begin_child( "Assist Settings", { 0, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
+            ImGui::TextDisabled("Moved from Settings");
+            ImGui::Spacing();
+            draw_assist_settings();
+            ImGui::Separator( );
+            if ( ImGui::InputText( "Auto targets", g_auto_targets, sizeof( g_auto_targets ) ) )
+                save_string( @"tftmod.auto.targets", g_auto_targets );
+            cmd_button( "Auto On", "auto_on" );
+            cmd_button( "Auto Off", "auto_off" );
+            cmd_button( "Pause / Resume", "pause" );
+        }
+        ui::end_child( );
     } );
 
     // Comp tab (index 2)
     ui::add_page( 2, [ ]( ) {
-        ImGui::BeginGroup( ); {
-            ui::begin_child( "Comp", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
-                draw_comp_page();
-            }
-            ui::end_child( );
+        ui::begin_child( "Comp", { 0, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
+            draw_comp_page();
         }
-        ImGui::EndGroup( );
+        ui::end_child( );
     } );
 
     // Skin tab (index 3)
     ui::add_page( 3, [ ]( ) {
-        ImGui::BeginGroup( ); {
-            ui::begin_child( "Skin", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
-                draw_skin_page();
-            }
-            ui::end_child( );
+        ui::begin_child( "Skin", { 0, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
+            draw_skin_page();
         }
-        ImGui::EndGroup( );
+        ui::end_child( );
     } );
 
     // Log tab (index 4)
     ui::add_page( 4, [ ]( ) {
-        ImGui::BeginGroup( ); {
-            ui::begin_child( "Log", { ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
-                draw_log_page();
-            }
-            ui::end_child( );
+        ui::begin_child( "Log", { 0, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
+            draw_log_page();
         }
-        ImGui::EndGroup( );
+        ui::end_child( );
     } );
 }
 

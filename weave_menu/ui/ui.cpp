@@ -4,18 +4,18 @@
 #include <cstring>
 
 void ui::handle_anims( ) {
-    // Exponential smoothing is frame-rate independent and never overshoots
-    // (a raw speed*DeltaTime factor > 1 causes flicker/stalls on slow frames).
-    const float t = 1.f - expf( -18.f * ImGui::GetIO( ).DeltaTime );
+    // Fast settle: 1 - exp(-40*dt) converges in ~3 frames at 30 FPS, so a tab
+    // switch costs at most a few redrawn frames instead of ~0.5 s of lerp.
+    const float t = 1.f - expf( -40.f * ImGui::GetIO( ).DeltaTime );
     anim = ImLerp( anim, anim_dst, t );
-    if ( abs( anim - anim_dst ) < 0.01f ) {
+    if ( abs( anim - anim_dst ) < 0.02f ) {
         anim = anim_dst;
         anim_dst = 1.f;
         cur_tab = next_tab;
     }
 
     content_anim = ImLerp( content_anim, content_anim_dst, t );
-    if ( abs( content_anim - content_anim_dst ) < 0.01f ) {
+    if ( abs( content_anim - content_anim_dst ) < 0.02f ) {
         content_anim = content_anim_dst;
         content_anim_dst = 1.f;
         tabs[cur_tab].cur_subtab = tabs[cur_tab].next_subtab;
@@ -82,41 +82,19 @@ void ui::tab( int num ) {
         ui::anim_dst = 0.f;
     }
 
-    struct s {
-		float cur;
-		float hover;
-        float rad;
-        ImColor col;
-	}; auto& obj = anim_obj( name, 0, s{ 0.f, 0.f, 0.f, 0 } );
-    
-	obj.cur = animate( obj.cur, 0.f, 1.f, selected );
-	obj.hover = animate( obj.hover, 0.f, 1.f, hovered );
-    obj.rad = animate( obj.rad, IM_PI / 2, IM_PI * 1.5f, selected );
-    obj.col = col_anim( col_anim( GetColorU32( ImGuiCol_TextDisabled ), GetColorU32( ImGuiCol_Text, 0.75f ), obj.hover ), GetColorU32( ImGuiCol_Text ), obj.cur );
+    // Perf: single color state (selected vs not). The old hover lerp kept the
+    // anim map dirty every frame a finger hovered a tab, and the rotate_start/
+    // rotate_end pair re-walked the vertex buffer for a subtab arrow that no
+    // TFT tab uses. Instant color switch, no per-frame animation map writes.
+    ImU32 col = selected ? GetColorU32( ImGuiCol_Text )
+                         : GetColorU32( ImGuiCol_TextDisabled );
+    if ( hovered && !selected ) col = GetColorU32( ImGuiCol_Text, 0.75f );
 
-    window->DrawList->AddText( { bb.Min.x + 15, bb.GetCenter( ).y - icon_size.y / 2 }, obj.col, icon, FindRenderedTextEnd( icon ) );
-    window->DrawList->AddText( font( 2 + selected ), font( 2 + selected )->FontSize, { bb.Min.x + 40, bb.GetCenter( ).y - name_size.y / 2 }, obj.col, name, FindRenderedTextEnd( name ) );
+    window->DrawList->AddText( { bb.Min.x + 15, bb.GetCenter( ).y - icon_size.y / 2 }, col, icon, FindRenderedTextEnd( icon ) );
+    window->DrawList->AddText( font( 2 + selected ), font( 2 + selected )->FontSize, { bb.Min.x + 40, bb.GetCenter( ).y - name_size.y / 2 }, col, name, FindRenderedTextEnd( name ) );
 
     if ( tabs[num].m_subtabs.size( ) > 0 ) {
-        ui::rotate_start( );
         RenderArrow( window->DrawList, { bb.Max.x - 25, bb.GetCenter( ).y - 8 }, GetColorU32( ImGuiCol_Text ), ImGuiDir_Down, 12 );
-        ui::rotate_end( obj.rad, ui::rotation_center( ) );
-
-        if ( obj.cur > 0.01f ) {
-            PushStyleVar( ImGuiStyleVar_Alpha, obj.cur );
-            PushStyleVar( ImGuiStyleVar_WindowPadding, { 40, 0 } );
-            BeginChild( std::string( name ).append( "##subtabs" ).c_str( ), { size.x, 1 }, 0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_AlwaysUseWindowPadding | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse ); {
-                SetWindowSize({ size.x, GetCurrentWindow( )->ContentSize.y * obj.cur });
-
-                PushStyleVar( ImGuiStyleVar_ItemSpacing, { 10, 10 } );
-                for ( int i = 0; i < tabs[num].m_subtabs.size( ); ++i ) {
-                    ui::subtab( i, num );
-                }
-                Dummy({ 0, 0 });
-                PopStyleVar( );
-            } EndChild( );
-            PopStyleVar( 2 );
-        }
     }
 
     window->DrawList->AddLine( { bb.Min.x + 40, window->DC.CursorPos.y }, { bb.Max.x, window->DC.CursorPos.y }, GetColorU32( ImGuiCol_Border, 0.5f ) );
@@ -124,15 +102,13 @@ void ui::tab( int num ) {
 
 void ui::subtab( int num, int tab_num ) {
     auto name = tabs[tab_num].m_subtabs[num];
-    auto name_size = ImGui::CalcTextSize( name, 0, 1 );
 
     bool selected = tabs[tab_num].next_subtab == num;
 
     auto window = ImGui::GetCurrentWindow( );
     auto id = window->GetID( name );
-    auto g = *GImGui;
 
-    ImRect bb{ window->DC.CursorPos, window->DC.CursorPos + name_size };
+    ImRect bb{ window->DC.CursorPos, window->DC.CursorPos + ImGui::CalcTextSize( name, 0, 1 ) };
     ItemAdd( bb, id );
     ItemSize( bb );
 
@@ -144,17 +120,11 @@ void ui::subtab( int num, int tab_num ) {
         content_anim_dst = 0.f;
     }
 
-    struct s {
-        float anim;
-        float hover;
-        ImColor col;
-    }; auto& obj = anim_obj( name, 0, s{ 0.f, 0.f, 0 } );
+    // Perf: instant color, no animation-map churn (see ui::tab).
+    ImU32 col = selected ? GetColorU32( ImGuiCol_Scheme )
+                         : ( hovered ? GetColorU32( ImGuiCol_Text ) : GetColorU32( ImGuiCol_TextDisabled ) );
 
-    obj.anim = animate( obj.anim, 0.f, 1.f, selected );
-    obj.hover = animate( obj.hover, 0.f, 1.f, hovered );
-    obj.col = col_anim( col_anim( GetColorU32( ImGuiCol_TextDisabled ), GetColorU32( ImGuiCol_Text ), obj.hover ), GetColorU32( ImGuiCol_Scheme ), obj.anim );
-
-    window->DrawList->AddText( bb.Min, obj.col, name, FindRenderedTextEnd( name ) );
+    window->DrawList->AddText( bb.Min, col, name, FindRenderedTextEnd( name ) );
 }
 
 // ---- Touch drag-scroll for overflowing child boxes ----
@@ -285,7 +255,12 @@ bool ui::touch_scroll_end( ) {
 }
 
 void ui::begin_child( const char* name, ImVec2 size ) {
-    ImGui::BeginChild( std::string( name ).append( "decor" ).c_str( ), CalcItemSize( size, ( ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2 ) / 2 - GImGui->Style.ItemSpacing.x / 2, 0 ), 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse );
+    // Single-column layout: boxes take the full content width instead of
+    // splitting it 50/50. On phone-sized screens two columns squeezes each
+    // box to ~half width, forcing wraps and doubling widget/draw cost.
+    ImGui::BeginChild( std::string( name ).append( "decor" ).c_str( ),
+                       CalcItemSize( size, ImGui::GetWindowWidth( ) - GImGui->Style.WindowPadding.x * 2, 0 ),
+                       0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse );
     ImGuiWindow* decor = ImGui::GetCurrentWindow( );
     ImRect decor_rect( decor->Pos, decor->Pos + decor->Size );
 	ImGui::GetWindowDrawList( )->AddRectFilled( ImGui::GetWindowPos( ), ImGui::GetWindowPos( ) + ImGui::GetWindowSize( ), ImGui::GetColorU32( ImGuiCol_ChildBg ), GImGui->Style.ChildRounding );

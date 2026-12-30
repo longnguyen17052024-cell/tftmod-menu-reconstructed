@@ -264,7 +264,13 @@ void ModFeatures::append_log(const std::string& line) {
     std::string stamped = "[" + stamp_now() + "] " + line;
     if (!command_log_.empty()) command_log_ += "\n";
     command_log_ += stamped;
-    if (command_log_.size() > 6000) command_log_ = command_log_.substr(command_log_.size() - 6000);
+    // Menu renders TextWrapped(command_log) every frame; TextWrapped cost grows
+    // with character count. 1500 chars ≈ 25 lines — past that TextWrapped on
+    // iPhone measurably contributes to the menu's frame time.
+    if (command_log_.size() > 1500) command_log_ = command_log_.substr(command_log_.size() - 1500);
+    // Trim to a line boundary so the cut isn't mid-line.
+    size_t nl = command_log_.find('\n');
+    if (nl != std::string::npos && command_log_.size() >= 1500) command_log_ = command_log_.substr(nl + 1);
     @autoreleasepool {
         NSFileManager* fm = [NSFileManager defaultManager];
         NSString* p = file_in_docs("log.txt");

@@ -11,5 +11,8 @@ namespace weave_menu {
     bool touch_scroll_begin(float x, float y);
     bool touch_scroll_move(float x, float y);
     bool touch_scroll_end();
+    // True when every menu animation has converged and no widget holds
+    // ActiveId — lets the host drop the frame rate when the menu is idle.
+    bool animations_settled();
 }
 #endif

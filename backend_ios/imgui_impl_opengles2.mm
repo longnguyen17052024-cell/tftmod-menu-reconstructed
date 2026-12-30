@@ -166,16 +166,29 @@ void ImGui_ImplOpenGLES2_RenderDrawData(ImDrawData* draw_data) {
 
     ImVec2 clip_off   = draw_data->DisplayPos;
     ImVec2 clip_scale = draw_data->FramebufferScale;
+    // Perf: attrib pointers only change per cmd LIST (all lists share one
+    // merged GL buffer, so the base offset is the running vtx_offset), not per
+    // cmd. Setting 3 attribs x hundreds of cmds per frame was measurable GLES
+    // driver overhead on old A-series GPUs.
+    glBindBuffer(GL_ARRAY_BUFFER, g_BufferVtx);
+    // Enable attribs once per frame (state, not per-cmd).
+    glEnableVertexAttribArray(g_AttribPosition);
+    glEnableVertexAttribArray(g_AttribTexCoord);
+    glEnableVertexAttribArray(g_AttribColor);
     int vtx_offset = 0, idx_offset = 0;
     for (int n = 0; n < draw_data->CmdListsCount; n++) {
         const ImDrawList* cmd_list = draw_data->CmdLists[n];
+        glVertexAttribPointer(g_AttribPosition, 2, GL_FLOAT, GL_FALSE, sizeof(ImDrawVert), (GLvoid*)(intptr_t)(vtx_offset * sizeof(ImDrawVert) + offsetof(ImDrawVert, pos)));
+        glVertexAttribPointer(g_AttribTexCoord, 2, GL_FLOAT, GL_FALSE, sizeof(ImDrawVert), (GLvoid*)(intptr_t)(vtx_offset * sizeof(ImDrawVert) + offsetof(ImDrawVert, uv)));
+        glVertexAttribPointer(g_AttribColor, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(ImDrawVert), (GLvoid*)(intptr_t)(vtx_offset * sizeof(ImDrawVert) + offsetof(ImDrawVert, col)));
         for (int cmd_i = 0; cmd_i < cmd_list->CmdBuffer.Size; cmd_i++) {
             const ImDrawCmd* pcmd = &cmd_list->CmdBuffer[cmd_i];
             if (pcmd->UserCallback) {
-                if (pcmd->UserCallback == ImDrawCallback_ResetRenderState)
+                if (pcmd->UserCallback == ImDrawCallback_ResetRenderState) {
                     SetupRenderState(draw_data, fb_width, fb_height);
-                else
+                } else {
                     pcmd->UserCallback(cmd_list, pcmd);
+                }
             } else {
                 ImVec2 clip_min((pcmd->ClipRect.x - clip_off.x) * clip_scale.x, (pcmd->ClipRect.y - clip_off.y) * clip_scale.y);
                 ImVec2 clip_max((pcmd->ClipRect.z - clip_off.x) * clip_scale.x, (pcmd->ClipRect.w - clip_off.y) * clip_scale.y);
@@ -186,12 +199,6 @@ void ImGui_ImplOpenGLES2_RenderDrawData(ImDrawData* draw_data) {
                 if (clip_max.x <= clip_min.x || clip_max.y <= clip_min.y) continue;
                 glScissor((int)clip_min.x, (int)(fb_height - clip_max.y), (int)(clip_max.x - clip_min.x), (int)(clip_max.y - clip_min.y));
                 glBindTexture(GL_TEXTURE_2D, (GLuint)(intptr_t)pcmd->GetTexID());
-                glVertexAttribPointer(g_AttribPosition, 2, GL_FLOAT, GL_FALSE, sizeof(ImDrawVert), (GLvoid*)(intptr_t)(vtx_offset * sizeof(ImDrawVert) + offsetof(ImDrawVert, pos)));
-                glVertexAttribPointer(g_AttribTexCoord, 2, GL_FLOAT, GL_FALSE, sizeof(ImDrawVert), (GLvoid*)(intptr_t)(vtx_offset * sizeof(ImDrawVert) + offsetof(ImDrawVert, uv)));
-                glVertexAttribPointer(g_AttribColor, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(ImDrawVert), (GLvoid*)(intptr_t)(vtx_offset * sizeof(ImDrawVert) + offsetof(ImDrawVert, col)));
-                glEnableVertexAttribArray(g_AttribPosition);
-                glEnableVertexAttribArray(g_AttribTexCoord);
-                glEnableVertexAttribArray(g_AttribColor);
                 glDrawElements(GL_TRIANGLES, (GLsizei)pcmd->ElemCount, sizeof(ImDrawIdx) == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, (GLvoid*)(intptr_t)(idx_offset * sizeof(ImDrawIdx)));
             }
             idx_offset += pcmd->ElemCount;
