@@ -286,13 +286,21 @@ void render( ) {
             ImGui::PushStyleVar( ImGuiStyleVar_WindowPadding, { 15, 15 } );
             ImGui::PushStyleVar( ImGuiStyleVar_Alpha, ui::anim * ui::content_anim );
             ImGui::SetCursorPosY( 42 );
-            ImGui::BeginChild( "content", ImGui::GetContentRegionAvail( ), 0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_AlwaysUseWindowPadding );
+            // AlwaysShowVerticalScrollbar: pinning the scrollbar keeps the
+            // content width constant at the scroll extremes. Without it the
+            // scrollbar appears/disappears as you reach top/bottom, the
+            // wrapped text re-flows, and the whole page re-layouts every
+            // frame — the visible "freeze" when bouncing between the ends.
+            ImGui::PushStyleVar( ImGuiStyleVar_ScrollbarSize, 6.f );
+            ImGui::BeginChild( "content", ImGui::GetContentRegionAvail( ), 0,
+                               ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_AlwaysUseWindowPadding |
+                               ImGuiWindowFlags_AlwaysVerticalScrollbar );
             {
                 ui::record_scroll_box( ImGui::GetCurrentWindow( )->OuterRectClipped, true );
                 ui::render_page( );
             }
             ImGui::EndChild( );
-            ImGui::PopStyleVar( 3 );
+            ImGui::PopStyleVar( 4 );
         }
         ImGui::EndChild( );
     }
@@ -465,6 +473,19 @@ static void draw_meta_comps() {
         save_string( @"tftmod.work", g_work );
 }
 
+// Lightweight one-line comp summary for the Assist tab (full browser on the
+// Comp tab). Cheaper than 12 Selectables + 5 wrapped statuses per frame.
+static void draw_comp_summary() {
+    auto& mf = alune::ModFeatures::shared( );
+    const auto& comps = mf.comps( );
+    if ( comps.empty( ) ) {
+        ImGui::TextDisabled( "Comps: none loaded - open the Comp tab and Reload" );
+        return;
+    }
+    ImGui::Text( "Comps: %d loaded | chosen: %s", (int)comps.size( ),
+                 g_comp_name[0] ? g_comp_name : "(none)" );
+}
+
 // Command log + diagnostic links (includes ResourceManager.dylib's Telegram feature)
 static void draw_tools_log() {
     auto& mf = alune::ModFeatures::shared( );
@@ -493,7 +514,12 @@ static void draw_tools_log() {
     }
     if ( ImGui::Button( "Clear Log", { ImGui::CalcItemWidth( ), 26 } ) )
         alune::ManualBridge::last_result( ) = "ready";
+    // Perf: the log lives in its own child so a long tail scrolls instead of
+    // being word-wrapped + relaid out every frame on the parent.
+    ImGui::BeginChild( "##cmdlog", { ImGui::CalcItemWidth( ), 120 }, false,
+                       ImGuiWindowFlags_NoBackground );
     ImGui::TextWrapped( "%s", mf.command_log( ).c_str( ) );
+    ImGui::EndChild( );
 }
 
 // ---- Alune Auto (native iOS in-process port) ----
@@ -585,12 +611,19 @@ static void draw_skin_page() {
     }
     ImGui::TextWrapped("%s", cos.status(k).c_str());
     ImGui::Separator();
-    ImGui::TextWrapped("Gói skin phải được tải trong game trước (tải gói ngoại trang). Tên = phần sau tiền tố DA_Tactician_ / DA_Arena_ / DA_Boom_, ví dụ \"ThuyThan_Unbound\".");
+    // One short line instead of the long re-wrapped help text (perf: this
+    // help string re-flowed on every frame; the meaning is unchanged).
+    ImGui::TextDisabled("Goi skin phai duoc tai trong game truoc. Vi du: ThuyThan_Unbound");
 }
 
 // ---- Log tab (command log + diag files) ----
 static void draw_log_page() {
     auto& mf = alune::ModFeatures::shared();
+    // Perf: the whole log content lives in a scrollable child so the word-wrap
+    // layout runs once per content change (ImGui re-wraps only when the
+    // window's cursor region changes), not across the whole page every frame.
+    ImGui::BeginChild("##logpage", ImGui::GetContentRegionAvail(), false,
+                      ImGuiWindowFlags_NoBackground);
     ImGui::TextWrapped("%s", mf.command_log().c_str());
     ImGui::Separator();
     if (mf.has_diag()) ImGui::TextWrapped("Diag: %s", mf.last_diag().c_str());
@@ -599,18 +632,22 @@ static void draw_log_page() {
     ImGui::SameLine();
     if (ImGui::Button("Đọc diag.txt", { ImGui::CalcItemWidth(), 26 })) log_txt = mf.read_diag();
     if (!log_txt.empty()) ImGui::TextWrapped("%s", log_txt.c_str());
+    ImGui::EndChild();
 }
 
 void register_pages( ) {
     load_settings( );
 
-    // Assist tab — single column: rows stacked full-width.
+    // Assist tab — single column: rows stacked full-width. Perf: the comps
+    // browser (12 Selectables + 5 wrapped status lines) lives on the Comp tab
+    // only; duplicating it here doubled widget cost on the default tab.
     ui::add_page( 0, [ ]( ) {
         ui::begin_child( "Assist", { 0, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
             ImGui::TextDisabled("Assist mode");
             ImGui::Spacing();
             draw_assist_settings();
-            draw_meta_comps();
+            ImGui::Separator();
+            draw_comp_summary();
         }
         ui::end_child( );
         ImGui::Spacing();

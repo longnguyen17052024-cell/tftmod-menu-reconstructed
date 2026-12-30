@@ -3,6 +3,34 @@
 #include <cstdarg>
 #include <cstring>
 
+// ---- Scroll helpers (shared by drag + inertia) ----
+static void scroll_box_by( void* handle, float dy ) {
+    ImGuiWindow* w = (ImGuiWindow*)handle;
+    if ( !w ) return;
+    // Content follows the finger: drag up (dy < 0) to reveal lower content.
+    const float y = ImClamp( w->Scroll.y - dy, 0.f, w->ScrollMax.y );
+    w->Scroll.y = y;
+    // Do NOT leave a finite ScrollTarget with the default 0.5 center ratio:
+    // CalcNextScrollFromScrollTargetAndClamp() would subtract half the window
+    // height and reset Scroll.y back to 0 on the very next frame.
+    w->ScrollTarget = ImVec2( FLT_MAX, FLT_MAX );
+    w->ScrollTargetCenterRatio = ImVec2( 0.f, 0.f );
+}
+
+// Absorb as much of dy as the window's scroll range allows; return the
+// absorbed amount so the caller can chain the remainder to an outer box.
+static float scroll_absorb( ImGuiWindow* w, float dy ) {
+    if ( !w ) return 0.f;
+    const float before = w->Scroll.y;
+    scroll_box_by( w, dy );
+    return before - w->Scroll.y;
+}
+
+// ---- Scroll inertia (flick = keep gliding, decaying) ----
+// Applied in handle_anims() each render frame while no finger is down.
+static ImGuiWindow* s_inertia_box = nullptr;
+static float s_inertia_vel = 0.f;   // px per frame
+
 void ui::handle_anims( ) {
     // Fast settle: 1 - exp(-40*dt) converges in ~3 frames at 30 FPS, so a tab
     // switch costs at most a few redrawn frames instead of ~0.5 s of lerp.
@@ -19,6 +47,17 @@ void ui::handle_anims( ) {
         content_anim = content_anim_dst;
         content_anim_dst = 1.f;
         tabs[cur_tab].cur_subtab = tabs[cur_tab].next_subtab;
+    }
+
+    // Scroll inertia: decay ~12% per frame; stop at the clamp or when slow.
+    if ( s_inertia_box ) {
+        s_inertia_vel *= 0.88f;
+        if ( fabsf( s_inertia_vel ) < 0.5f || ImGui::GetIO( ).MouseDown[0] ) {
+            s_inertia_box = nullptr;
+        } else {
+            scroll_absorb( (ImGuiWindow*)s_inertia_box, s_inertia_vel );
+            // Note: no chaining during the glide — flicks stay in their box.
+        }
     }
 }
 
@@ -137,7 +176,9 @@ struct scroll_box_t {
 };
 static std::vector< scroll_box_t > s_scroll_boxes;
 static void* s_drag_box = nullptr;
+static void* s_drag_chain = nullptr; // outer box to hand leftover drag to
 static ImVec2 s_drag_start, s_drag_last;
+static ImVec2 s_prev_move;          // previous touch position (velocity calc)
 static bool s_drag_active = false;
 static char s_scroll_debug[256] = "scroll: no data";
 
@@ -148,8 +189,7 @@ static void set_scroll_debug(const char* fmt, ...) {
     va_end(args);
 }
 
-void ui::begin_scroll_boxes( ) {
-    s_scroll_boxes.clear( );
+void ui::begin_scroll_boxes( ) {    s_scroll_boxes.clear( );
 }
 
 void ui::record_scroll_box( const ImRect& hit_rect, bool exclude_scrollbar ) {
@@ -182,41 +222,49 @@ const char* ui::scroll_debug_text( ) {
     return all;
 }
 
-static void scroll_box_by( void* handle, float dy ) {
-    ImGuiWindow* w = (ImGuiWindow*)handle;
-    if ( !w ) return;
-    // Content follows the finger: drag up (dy < 0) to reveal lower content.
-    const float y = ImClamp( w->Scroll.y - dy, 0.f, w->ScrollMax.y );
-    w->Scroll.y = y;
-    // Do NOT leave a finite ScrollTarget with the default 0.5 center ratio:
-    // CalcNextScrollFromScrollTargetAndClamp() would subtract half the window
-    // height and reset Scroll.y back to 0 on the very next frame.
-    w->ScrollTarget = ImVec2( FLT_MAX, FLT_MAX );
-    w->ScrollTargetCenterRatio = ImVec2( 0.f, 0.f );
-}
-
 bool ui::touch_scroll_begin( float x, float y ) {
     if ( !ImGui::GetCurrentContext( ) ) return false;
+    s_inertia_box = nullptr;
+    s_inertia_vel = 0.f; // a new touch cancels the glide
     s_drag_active = false;
     s_drag_start = s_drag_last = ImVec2( x, y );
     const ImVec2 p( x, y );
     const float sb = ImGui::GetStyle( ).ScrollbarSize;
     s_drag_box = nullptr;
+    // Two-pass pick:
+    //  1) deepest box that BOTH contains the point AND can scroll (this is
+    //     what the finger expects);
+    //  2) fall back to the deepest hit box even without overflow (content can
+    //     grow mid-drag; clamping is live).
+    // Without pass 1, drags over a full-width zero-overflow box at the page
+    // extremes dead-end and the page looks frozen.
     int hits = 0;
-    // Last recorded = topmost box drawn.
+    ImGuiWindow* deepest_hit = nullptr;
     for ( int i = (int)s_scroll_boxes.size( ) - 1; i >= 0; --i ) {
         const scroll_box_t& b = s_scroll_boxes[i];
         if ( !b.hit_rect.Contains( p ) ) continue;
         ++hits;
         if ( b.exclude_scrollbar && p.x >= b.hit_rect.Max.x - sb - 2.f ) continue; // ImGui scrollbar
-        // Even if this box has no extra content yet, claim it: content can grow
-        // mid-drag (e.g. status lines/async load) and scroll_box_by clamps live.
-        s_drag_box = (void*)b.window;
-        break;
+        if ( !deepest_hit ) deepest_hit = b.window;
+        if ( b.window && b.window->ScrollMax.y > 1.f ) { s_drag_box = (void*)b.window; break; }
     }
+    if ( !s_drag_box && deepest_hit ) s_drag_box = (void*)deepest_hit;
+
+    // Chain target: the OUTERMOST other recorded box under the finger that can
+    // scroll (record order = draw order, so index 0 = the page content box).
+    s_drag_chain = nullptr;
+    for ( int i = 0; i < (int)s_scroll_boxes.size( ); ++i ) {
+        const scroll_box_t& b = s_scroll_boxes[i];
+        if ( (void*)b.window == s_drag_box ) continue;
+        if ( !b.hit_rect.Contains( p ) ) continue;
+        if ( b.exclude_scrollbar && p.x >= b.hit_rect.Max.x - sb - 2.f ) continue;
+        if ( b.window && b.window->ScrollMax.y > 1.f ) { s_drag_chain = (void*)b.window; break; }
+    }
+
     ImGuiWindow* w = (ImGuiWindow*)s_drag_box;
-    set_scroll_debug( "boxes=%d hit=%d %.0f,%.0f max=%.0f drag=none",
-        (int)s_scroll_boxes.size( ), hits, x, y, w ? w->ScrollMax.y : -1.f );
+    set_scroll_debug( "boxes=%d hit=%d %.0f,%.0f max=%.0f chain=%d",
+        (int)s_scroll_boxes.size( ), hits, x, y, w ? w->ScrollMax.y : -1.f,
+        s_drag_chain ? 1 : 0 );
     return s_drag_box != nullptr;
 }
 
@@ -234,8 +282,14 @@ bool ui::touch_scroll_move( float x, float y ) {
     // without a lock flag asserts inside SetKeyOwner().
     ImGui::ClearActiveID( );
     ImGui::SetKeyOwner( ImGuiKey_MouseLeft, ImGuiKeyOwner_None );
-    scroll_box_by( s_drag_box, p.y - s_drag_last.y );
+    const float dy = p.y - s_drag_last.y;
+    s_prev_move = s_drag_last; // remember for flick velocity at touch-up
     s_drag_last = p;
+    const float absorbed = scroll_absorb( (ImGuiWindow*)s_drag_box, dy );
+    // Overscroll chaining: hand the un-absorbed remainder to the outer box so
+    // a drag that bottoms out inside an inner box keeps scrolling the page.
+    if ( s_drag_chain && absorbed != dy )
+        scroll_absorb( (ImGuiWindow*)s_drag_chain, dy - absorbed );
     ImGuiWindow* w = (ImGuiWindow*)s_drag_box;
     set_scroll_debug( "boxes=%d ACTIVE %.0f,%.0f y=%.0f/%.0f",
         (int)s_scroll_boxes.size( ), x, y, w->Scroll.y, w->ScrollMax.y );
@@ -248,8 +302,15 @@ bool ui::touch_scroll_end( ) {
         ImGui::ClearActiveID( );
         ImGui::SetKeyOwner( ImGuiKey_MouseLeft, ImGuiKeyOwner_None );
         ImGui::GetIO( ).MouseDown[0] = false;
+        // Launch a glide from the last two move deltas (velocity in px/frame).
+        // Flick up (negative dy) keeps revealing content below.
+        s_inertia_box = (ImGuiWindow*)s_drag_box;
+        s_inertia_vel = -( s_drag_last.y - s_prev_move.y ) * 0.9f; // dampen
+        s_prev_move = s_drag_last;
+        if ( fabsf( s_inertia_vel ) < 2.f ) s_inertia_box = nullptr; // drag, not flick
     }
     s_drag_box = nullptr;
+    s_drag_chain = nullptr;
     s_drag_active = false;
     return dragged;
 }
