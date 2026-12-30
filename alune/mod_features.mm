@@ -351,7 +351,7 @@ void ModFeatures::copy_log() {
 void ModFeatures::set_keep_awake(bool on) {
     keep_awake_ = on;
     [[NSUserDefaults standardUserDefaults] setBool:on forKey:@"tftmod.v3.keepAwake"];
-    [[NSUserDefaults standardUserDefaults] synchronize];
+    // autosync
     @autoreleasepool { [UIApplication sharedApplication].idleTimerDisabled = on; }
 }
 
@@ -365,7 +365,7 @@ int ModFeatures::thermal_state() const {
 
 void ModFeatures::set_hide_capture(bool on) {
     [[NSUserDefaults standardUserDefaults] setBool:on forKey:@"tftmod.v3.hideCapture"];
-    [[NSUserDefaults standardUserDefaults] synchronize];
+    // autosync
 }
 bool ModFeatures::hide_capture() const {
     return [[NSUserDefaults standardUserDefaults] boolForKey:@"tftmod.v3.hideCapture"];
@@ -378,7 +378,7 @@ void ModFeatures::reset_defaults() {
         for (NSString* k in all) {
             if ([k hasPrefix:@"tftmod."]) [ud removeObjectForKey:k];
         }
-        [ud synchronize];
+        // autosync
     }
     auto& eng = auto_engine();
     eng.set_config(Config::defaults());
@@ -394,7 +394,7 @@ void ModFeatures::reset_layout() {
                               @"tftmod.v3.floatX", @"tftmod.v3.floatY"]) {
             [ud removeObjectForKey:k];
         }
-        [ud synchronize];
+        // autosync
     }
     append_log("reset layout: icon/float positions cleared");
 }
@@ -408,7 +408,7 @@ void ModFeatures::enable_all_actions() {
                               @"tftmod.floatHintEnabled"]) {
             [ud setBool:YES forKey:k];
         }
-        [ud synchronize];
+        // autosync
     }
     append_log("enabled all assist actions");
 }
@@ -830,7 +830,7 @@ void ModFeatures::finish_ddragon(NSString* ver, NSString* locale, NSData* cdata)
         NSUserDefaults* ud = [NSUserDefaults standardUserDefaults];
         [ud setObject:ver forKey:@"tftmod.ddragon.version"];
         [ud setObject:locale forKey:@"tftmod.ddragon.locale"];
-        [ud synchronize];
+        // autosync
         NSDictionary* index = @{
             @"version": ver,
             @"locale": locale,
@@ -883,7 +883,7 @@ void ModFeatures::finish_portraits(NSString* ver, NSString* locale, NSDictionary
             NSUserDefaults* u = [NSUserDefaults standardUserDefaults];
             [u setObject:@((int)champs.count) forKey:@"tftmod.portraits.count"];
             [u setBool:(ok == (int)files.count && ok > 0) forKey:@"tftmod.portraitsOK"];
-            [u synchronize];
+            // autosync
             char buf[180];
             snprintf(buf, sizeof(buf), "Portraits: %d/%lu PNG (%s)", ok,
                      (unsigned long)files.count, ver.UTF8String);
@@ -934,7 +934,7 @@ void ModFeatures::refresh_portraits() {
 // ---------------------------------------------------------------------------
 static void set_bool_key(NSString* key, bool v) {
     [NSUserDefaults.standardUserDefaults setBool:v forKey:key];
-    [NSUserDefaults.standardUserDefaults synchronize];
+    // autosync: UserDefaults syncs on its own cadence; per-change synchronize caused main-thread disk I/O hitches
 }
 
 // Tap fallbacks: centers of the 1280x720 button boxes (mirrors of

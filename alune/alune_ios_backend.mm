@@ -333,7 +333,7 @@ void save_config(const Config& cfg) {
     if (!cfg.custom_comp.empty())
         [ud setObject:[NSString stringWithUTF8String:cfg.custom_comp.c_str()] forKey:@"tftmod.customComp"];
     [ud setObject:[NSString stringWithUTF8String:joined.c_str()] forKey:@"alune.traits"];
-    [ud synchronize];
+    // autosync
 }
 
 Engine& auto_engine() {

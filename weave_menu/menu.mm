@@ -136,15 +136,15 @@ static void load_settings( ) {
 
 static void save_bool( NSString* key, bool v ) {
     [NSUserDefaults.standardUserDefaults setBool:v forKey:key];
-    [NSUserDefaults.standardUserDefaults synchronize];
+    // autosync: UserDefaults syncs on its own cadence; per-change synchronize caused main-thread disk I/O hitches
 }
 static void save_string( NSString* key, const char* v ) {
     [NSUserDefaults.standardUserDefaults setObject:[NSString stringWithUTF8String:v ?: ""] forKey:key];
-    [NSUserDefaults.standardUserDefaults synchronize];
+    // autosync: UserDefaults syncs on its own cadence; per-change synchronize caused main-thread disk I/O hitches
 }
 static void save_int( NSString* key, int v ) {
     [NSUserDefaults.standardUserDefaults setInteger:v forKey:key];
-    [NSUserDefaults.standardUserDefaults synchronize];
+    // autosync: UserDefaults syncs on its own cadence; per-change synchronize caused main-thread disk I/O hitches
 }
 static void cmd_button( const char* label, const char* cmd ) {
     if ( ImGui::Button( label, { ImGui::CalcItemWidth( ), 28 } ) )

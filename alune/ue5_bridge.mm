@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <algorithm>
 #include <set>
+#include <thread>
+#include <atomic>
 #include <time.h>
 
 namespace alune {
@@ -561,7 +563,18 @@ bool UE5Bridge::discover_process_event() {
 
 UE5ProbeResult UE5Bridge::probe() {
     if (probed_) return res_;
-    return reprobe();
+    // PERF: the full probe (image scan + PE voting + FName discovery +
+    // object-array scoring) is seconds of CPU on the game binary. It used to
+    // run lazily on whichever thread first called probe() — for the menu's
+    // 2 s tick that was the main thread until it was moved off. Now the first
+    // probe is dispatched to the background once and every main-thread caller
+    // just gets the "not ready yet" snapshot instead of blocking.
+    if (probing_.exchange(true)) return res_; // already in flight
+    std::thread([this]() {
+        reprobe();
+        probing_ = false;
+    }).detach();
+    return res_; // NOT READY until the background probe lands
 }
 
 UE5ProbeResult UE5Bridge::reprobe() {

@@ -113,7 +113,7 @@ static void TFTWeaveSaveCenter(NSString *key, CGPoint c) {
         [ud setFloat:(float)c.x forKey:@"tftmod.v3.floatX"];
         [ud setFloat:(float)c.y forKey:@"tftmod.v3.floatY"];
     }
-    [ud synchronize];
+    // autosync
 }
 
 #pragma mark - ImGui OpenGL ES surface (CAEAGLLayer)
@@ -477,46 +477,69 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
 
 - (void)aluneTick:(NSTimer *)timer {
     (void)timer;
-    // 60s tick-stall watchdog (seen in tftmod.dylib: showTickStall / scheduleFastTick:)
+    // PERF: everything below (UE5 object-array scans, property-chain walks,
+    // disk I/O for state/diag) used to run ON the main thread every 2 s —
+    // that was the visible "smooth 1.5 s, freeze 2 s" cycle while the menu
+    // was open: main-thread render stalls of hundreds of ms per tick.
+    // Now the timer body hops to a serial background queue; UIKit touches
+    // (idleTimerDisabled) stay on the main thread below.
+    static dispatch_queue_t s_tickQueue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        s_tickQueue = dispatch_queue_create("tftmod.alune.tick", DISPATCH_QUEUE_SERIAL);
+        dispatch_set_target_queue(s_tickQueue, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+    });
     static NSDate *lastTickDate = nil;
-    NSDate *nowDate = [NSDate date];
-    if (lastTickDate && [nowDate timeIntervalSinceDate:lastTickDate] > 60.0) {
-        alune::ModFeatures::shared().report_tick_stall([nowDate timeIntervalSinceDate:lastTickDate]);
-    }
-    lastTickDate = nowDate;
+    static dispatch_semaphore_t s_inflight = NULL;
+    if (!s_inflight) s_inflight = dispatch_semaphore_create(1);
+    dispatch_async(s_tickQueue, ^{
+        // Skip the tick entirely if the previous one still runs (a stalled
+        // UE5 scan must never queue up behind itself).
+        if (dispatch_semaphore_wait(s_inflight, DISPATCH_TIME_NOW) != 0) return;
+        @autoreleasepool {
+            NSDate *nowDate = [NSDate date];
+            if (lastTickDate && [nowDate timeIntervalSinceDate:lastTickDate] > 60.0) {
+                alune::ModFeatures::shared().report_tick_stall([nowDate timeIntervalSinceDate:lastTickDate]);
+            }
+            lastTickDate = nowDate;
 
-    alune::Engine &eng = alune::auto_engine();
-    eng.tick();
-    if (eng.stopped_by_limit()) {
-        alune::save_config(eng.config());
-        eng.reset();
-    }
-    // Cosmetics re-apply (tactician/arena reappear between stages/scenes).
-    alune::Cosmetics::shared().tick();
-    auto &mf = alune::ModFeatures::shared();
+            alune::Engine &eng = alune::auto_engine();
+            eng.tick();
+            if (eng.stopped_by_limit()) {
+                alune::save_config(eng.config());
+                eng.reset();
+            }
+            // Cosmetics re-apply (tactician/arena reappear between stages/scenes).
+            alune::Cosmetics::shared().tick();
+            // Periodic on-disk diagnostics (Documents/tft-mod/state.txt + diag.txt)
+            static int diagCounter = 0;
+            if (++diagCounter >= 15) {
+                diagCounter = 0;
+                auto &mf = alune::ModFeatures::shared();
+                char buf[512];
+                snprintf(buf, sizeof(buf),
+                         "auto=%d paused=%d games=%d enabled=%s board=%d thermal=%d\n"
+                         "meta=%s\ncofi=%s\nddragon=%s\nportraits=%s\n"
+                         "last=%s | %s\n",
+                         eng.config().enabled ? 1 : 0, eng.config().paused ? 1 : 0,
+                         eng.games_played(), [[AluneIOSBridge shared] ue5Ready] ? "YES" : "NO",
+                         [[AluneIOSBridge shared] inGameDetected] ? 1 : 0,
+                         mf.thermal_state(),
+                         mf.meta_status().c_str(), mf.cofi_status().c_str(),
+                         mf.ddragon_status().c_str(), mf.portraits_status().c_str(),
+                         mf.last_command().c_str(), alune::ManualBridge::last_result().c_str());
+                mf.write_state(buf);
+                mf.write_diag(buf);
+            }
+        }
+        dispatch_semaphore_signal(s_inflight);
+    });
     // Keep the device awake while auto is running or keepAwake is explicitly set.
+    // (UIKit call must stay on the main thread — kept out of the async block.)
     @autoreleasepool {
+        alune::Engine &eng = alune::auto_engine();
         [UIApplication sharedApplication].idleTimerDisabled =
-            (eng.config().enabled || mf.keep_awake()) ? YES : NO;
-    }
-    // Periodic on-disk diagnostics (Documents/tft-mod/state.txt + diag.txt)
-    static int diagCounter = 0;
-    if (++diagCounter >= 15) {
-        diagCounter = 0;
-        char buf[512];
-        snprintf(buf, sizeof(buf),
-                 "auto=%d paused=%d games=%d enabled=%s board=%d thermal=%d\n"
-                 "meta=%s\ncofi=%s\nddragon=%s\nportraits=%s\n"
-                 "last=%s | %s\n",
-                 eng.config().enabled ? 1 : 0, eng.config().paused ? 1 : 0,
-                 eng.games_played(), [[AluneIOSBridge shared] ue5Ready] ? "YES" : "NO",
-                 [[AluneIOSBridge shared] inGameDetected] ? 1 : 0,
-                 mf.thermal_state(),
-                 mf.meta_status().c_str(), mf.cofi_status().c_str(),
-                 mf.ddragon_status().c_str(), mf.portraits_status().c_str(),
-                 mf.last_command().c_str(), alune::ManualBridge::last_result().c_str());
-        mf.write_state(buf);
-        mf.write_diag(buf);
+            (eng.config().enabled || alune::ModFeatures::shared().keep_awake()) ? YES : NO;
     }
 }
 
@@ -726,7 +749,7 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
 - (void)onFloatFold {
     self.floatCompact = YES;
     [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"tftmod.v3.floatCompact"];
-    [NSUserDefaults.standardUserDefaults synchronize];
+    // autosync: UserDefaults syncs on its own cadence; per-change synchronize caused main-thread disk I/O hitches
     [self layoutFloatBar];
 }
 
@@ -734,7 +757,7 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     if (self.floatCompact) {
         self.floatCompact = NO;
         [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"tftmod.v3.floatCompact"];
-        [NSUserDefaults.standardUserDefaults synchronize];
+        // autosync: UserDefaults syncs on its own cadence; per-change synchronize caused main-thread disk I/O hitches
         [self layoutFloatBar];
     }
     if (self.panel.hidden) [self togglePanel];
@@ -1023,7 +1046,7 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     if (self.styleSeg) [ud setObject:styles[self.styleSeg.selectedSegmentIndex] forKey:@"tftmod.manualStarUp"];
     if (self.levelSeg) [ud setObject:levels[self.levelSeg.selectedSegmentIndex] forKey:@"tftmod.manualLevel"];
     // tftmod.manualGoals is a richer structure in original; preserved as placeholder.
-    [ud synchronize];
+    // autosync
 }
 
 - (void)renderManual {
@@ -1072,7 +1095,7 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     BOOL nv = ![ud boolForKey:key];
     [ud setBool:nv forKey:key];
-    [ud synchronize];
+    // autosync
     [self loadAssist];
     [self addLog:[NSString stringWithFormat:@"[assist] %@ = %@", key, nv ? @"ON":@"OFF"] color:UIColor.whiteColor];
 }
@@ -1085,7 +1108,7 @@ static BOOL TFTModEAGLPresentRenderbuffer(id ctx, GLenum target) {
     else if (sw == self.assistLootSwitch) key = @"tftmod.assistLoot";
     if (!key) return;
     [[NSUserDefaults standardUserDefaults] setBool:sw.on forKey:key];
-    [[NSUserDefaults standardUserDefaults] synchronize];
+    // autosync
     [self loadAssist];
 }
 

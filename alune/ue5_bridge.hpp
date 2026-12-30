@@ -17,6 +17,7 @@
 #include <map>
 #include <unordered_map>
 #include <vector>
+#include <atomic>
 
 namespace alune {
 
@@ -94,6 +95,7 @@ private:
 
     UE5ProbeResult res_;
     bool probed_ = false;
+    std::atomic<bool> probing_{false};
     int prop_off_ = -1;           // FProperty.Offset_Internal discovered from UClass Object
     uint64_t header_ = 0;
     uint64_t func_starts_ = 0;

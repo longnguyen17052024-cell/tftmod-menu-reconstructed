@@ -47,7 +47,7 @@ void Cosmetics::set_chosen(CosmeticKind kind, const std::string& asset) {
             [NSUserDefaults.standardUserDefaults setObject:[NSString stringWithUTF8String:asset.c_str()] forKey:assetKey];
             [NSUserDefaults.standardUserDefaults setObject:[NSString stringWithUTF8String:pkg.c_str()] forKey:pathKey];
         }
-        [NSUserDefaults.standardUserDefaults synchronize];
+        // autosync
     }
 }
 
