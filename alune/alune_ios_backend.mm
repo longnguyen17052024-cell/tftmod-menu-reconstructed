@@ -143,6 +143,9 @@ static UIWindow *game_window(void) {
 
 namespace alune {
 
+// Last enriched snapshot, published for UI readers (Brain tab).
+static Snapshot g_last_snapshot;
+
 // Names are resolved at runtime through the discovered FNamePool, so these
 // reads stay safe even when Riot renames internals (probe just reports MISS).
 static int32_t read_int_prop(UE5Bridge& ue5, uint64_t obj, const char* prop, bool& ok) {
@@ -252,11 +255,12 @@ bool IOSBackend::poll(Snapshot& out) {
         }
     }
     cached = out;
+    g_last_snapshot = out; // published for the Brain tab via alune_last_snapshot()
     return true;
 }
 
 Snapshot ios_cached_snapshot() {
-    return cached;
+    return g_last_snapshot;
 }
 
 // Last cached snapshot for UI readers (Brain tab). Updated only inside poll().
