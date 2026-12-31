@@ -14,6 +14,7 @@
 #import "../alune/manual_bridge.hpp"
 #import "../alune/mod_features.hpp"
 #import "../alune/cosmetics.hpp"
+#import "../alune/brain.hpp"
 #include <cstdio>
 #include <cctype>
 
@@ -635,6 +636,97 @@ static void draw_log_page() {
     ImGui::EndChild();
 }
 
+// ---- Brain tab (ported from the updated tftmod.dylib: P1-P4 macro policies,
+// Dynamic Roll-Stop, top comps from the embedded Set19 comp DB, position +
+// gear + unlock suggestions) ----
+static bool g_brain_suggest_on = true;
+static bool g_brain_flex = false;
+static bool g_brain_unlock = false;
+static bool g_brain_chain = false;
+static bool g_brain_loaded = false;
+static int  g_brain_roll_stop = 30;
+static int  g_brain_min_roll = 20;
+static int  g_brain_sel_comp = -1;
+static std::string g_brain_top_text;
+
+static void draw_brain_page() {
+    if (!g_brain_loaded) {
+        NSUserDefaults* ud = NSUserDefaults.standardUserDefaults;
+        g_brain_suggest_on = [ud boolForKey:@"tftmod.brain.suggest"];
+        if (![ud objectForKey:@"tftmod.brain.suggest"]) g_brain_suggest_on = true;
+        g_brain_flex   = [ud boolForKey:@"tftmod.autoFlexEnabled"];
+        g_brain_unlock = [ud boolForKey:@"tftmod.unlockPlanEnabled"];
+        g_brain_chain  = [ud boolForKey:@"tftmod.brain.chainShop"];
+        g_brain_roll_stop = (int)[ud integerForKey:@"tftmod.brain.rollStop"];
+        if (!g_brain_roll_stop) g_brain_roll_stop = 30;
+        g_brain_min_roll  = (int)[ud integerForKey:@"tftmod.brain.minRoll"];
+        if (!g_brain_min_roll) g_brain_min_roll = 20;
+        g_brain_loaded = true;
+        // Load the comp DB: reparse the groups (cheap one-time).
+    }
+    auto& br = alune::Brain::shared();
+    alune::BrainConfig bc = br.config();
+    bc.suggest_on = g_brain_suggest_on;
+    bc.auto_flex = g_brain_flex;
+    bc.unlock_plan = g_brain_unlock;
+    bc.chain_shop = g_brain_chain;
+    bc.roll_stop_gold = g_brain_roll_stop;
+    bc.min_roll_gold = g_brain_min_roll;
+    br.set_config(bc);
+
+    ImGui::BeginChild("##brainpage", ImGui::GetContentRegionAvail(), false,
+                      ImGuiWindowFlags_NoBackground);
+    if (ImGui::Checkbox("Gợi ý (Brain)", &g_brain_suggest_on))
+        save_bool(@"tftmod.brain.suggest", g_brain_suggest_on);
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Best Board (Flex)", &g_brain_flex))
+        save_bool(@"tftmod.autoFlexEnabled", g_brain_flex);
+    if (ImGui::Checkbox("Nuôi mở khoá PvE", &g_brain_unlock))
+        save_bool(@"tftmod.unlockPlanEnabled", g_brain_unlock);
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Chain-shop", &g_brain_chain))
+        save_bool(@"tftmod.brain.chainShop", g_brain_chain);
+    ImGui::SliderInt("Phanh roll (vàng)", &g_brain_roll_stop, 10, 60);
+    ImGui::SliderInt("Sàn roll giữ (vàng)", &g_brain_min_roll, 0, 40);
+    save_int(@"tftmod.brain.rollStop", g_brain_roll_stop);
+    save_int(@"tftmod.brain.minRoll", g_brain_min_roll);
+
+    ImGui::Separator();
+    // Live suggestion from the cached snapshot
+    alune::Snapshot cur = alune::alune_last_snapshot();
+    char units_csv[256] = "";
+    // Best-effort: trait tags are per shop slot; board units come from comps DB match.
+    auto sug = br.suggest(cur.gold, cur.stage, cur.round, cur.health, cur.level,
+                          cur.planning, cur.pvp_round, units_csv);
+    ImGui::TextDisabled("Gợi ý hiện tại:");
+    ImGui::PushStyleColor(ImGuiCol_Text, sug.priority >= 2 ? ImVec4(1.f, .4f, .35f, 1.f) : ImVec4(.95f, .95f, .95f, 1.f));
+    ImGui::TextWrapped("%s", sug.text.c_str());
+    ImGui::PopStyleColor();
+    for (size_t i = 0; i < sug.reasons.size() && i < 4; ++i)
+        ImGui::TextWrapped("· %s", sug.reasons[i].c_str());
+    if (!sug.action.empty() && ImGui::Button("Thực hiện", { ImGui::CalcItemWidth()/2 - 4, 26 }))
+        alune::ManualBridge::post(sug.action.c_str());
+    ImGui::SameLine();
+    if (ImGui::Button("Tự chấp nhận", { ImGui::CalcItemWidth(), 26 }))
+        alune::ManualBridge::post("accept");
+
+    ImGui::Separator();
+    ImGui::TextDisabled("Top đội hình MetaTFT (Set19, nhúng):");
+    if (ImGui::Button("Tính Top 8", { ImGui::CalcItemWidth()/2 - 4, 26 })) {
+        auto ids = br.top_comps("", 8);
+        g_brain_top_text.clear();
+        for (size_t i = 0; i < ids.size(); ++i) {
+            g_brain_top_text += std::to_string(i+1) + ". " + br.comp_line(ids[i]) + "\n";
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Đổi lõi theo đội", { ImGui::CalcItemWidth(), 26 }))
+        alune::ManualBridge::post("unlockPlan");
+    if (!g_brain_top_text.empty())
+        ImGui::TextWrapped("%s", g_brain_top_text.c_str());
+    ImGui::EndChild();
+}
+
 void register_pages( ) {
     load_settings( );
 
@@ -742,8 +834,35 @@ void register_pages( ) {
         ui::end_child( );
     } );
 
-    // Log tab (index 4)
+    // Brain tab (index 4) — ported from the updated build's rulebook
     ui::add_page( 4, [ ]( ) {
+        ui::begin_child( "Brain", { 0, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
+            draw_brain_page();
+        }
+        ui::end_child( );
+    } );
+
+    // Media tab (index 5) — WKWebView browser ported back (YouTube + search)
+    ui::add_page( 5, [ ]( ) {
+        ui::begin_child( "Media", { 0, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
+            ImGui::TextDisabled("Trình duyệt trong menu (YouTube / Google)");
+            if ( ImGui::Button( "YouTube", { ImGui::CalcItemWidth( ) / 2 - 4, 30 } ) )
+                alune::ModFeatures::shared().open_url("https://m.youtube.com");
+            ImGui::SameLine( );
+            if ( ImGui::Button( "Google", { ImGui::CalcItemWidth( ), 30 } ) )
+                alune::ModFeatures::shared().open_url("https://www.google.com");
+            static char media_url[256] = "";
+            if ( ImGui::InputText( "URL", media_url, sizeof( media_url ) ) ) {}
+            ImGui::SameLine( );
+            if ( ImGui::Button( "Go", { ImGui::CalcItemWidth( ), 26 } ) )
+                alune::ModFeatures::shared().open_url(media_url);
+            ImGui::TextWrapped("Mở link bằng trình duyệt hệ thống (an toàn hơn nhúng web trong overlay).");
+        }
+        ui::end_child( );
+    } );
+
+    // Log tab (index 6)
+    ui::add_page( 6, [ ]( ) {
         ui::begin_child( "Log", { 0, ImGui::GetWindowHeight( ) - GImGui->Style.WindowPadding.y * 2 } ); {
             draw_log_page();
         }

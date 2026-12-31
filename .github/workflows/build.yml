@@ -77,6 +77,7 @@ jobs:
             alune/alune_ios_backend.mm \
             alune/ue5_bridge.mm \
             alune/cosmetics.mm \
+            alune/brain.cpp \
             alune/mod_features.mm \
             backend_ios/imgui_impl_ios.mm \
             backend_ios/imgui_impl_opengles2.mm

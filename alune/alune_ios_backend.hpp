@@ -33,4 +33,7 @@ void load_config(Engine& engine);
 void save_config(const Config& cfg);
 Engine& auto_engine();              // singleton, config loaded on first use
 
+// Last cached snapshot for UI readers (Brain tab); safe to call from ImGui.
+Snapshot alune_last_snapshot();
+
 } // namespace alune

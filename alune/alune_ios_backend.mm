@@ -193,6 +193,15 @@ bool IOSBackend::poll(Snapshot& out) {
     if (ps) {
         int32_t g = read_int_prop(ue5, ps, "Gold", ok);
         if (ok) out.gold = g;
+        // Ported from the updated build: health + level feed the Brain engine.
+        int32_t hp = read_int_prop(ue5, ps, "PlayerHealth", ok);
+        if (!ok) hp = read_int_prop(ue5, ps, "Health", ok);
+        if (!ok) hp = read_int_prop(ue5, ps, "CurrentHealth", ok);
+        if (ok) out.health = hp;
+        int32_t lvl = read_int_prop(ue5, ps, "Level", ok);
+        if (ok && lvl >= 1 && lvl <= 12) out.level = lvl;
+        int32_t rr = read_int_prop(ue5, ps, "NumRerolls", ok);
+        if (ok) out.rerolls = rr;
     }
     uint64_t shop = ue5.find_object("TFTShopPlayerSubsystem");
     if (shop) {
@@ -212,6 +221,7 @@ bool IOSBackend::poll(Snapshot& out) {
         memset(params, 0, sizeof(params));
         int32_t planning = 0;
         if (ue5.invoke(round_sub, "IsPlanningPhase", params, 16)) memcpy(&planning, params, 4);
+        out.planning = planning != 0;
         out.status = planning ? "[alune] in-game, planning phase" : "[alune] in-game";
         memset(params, 0, sizeof(params));
         int32_t aug = 0;
@@ -243,6 +253,15 @@ bool IOSBackend::poll(Snapshot& out) {
     }
     cached = out;
     return true;
+}
+
+Snapshot ios_cached_snapshot() {
+    return cached;
+}
+
+// Last cached snapshot for UI readers (Brain tab). Updated only inside poll().
+Snapshot alune_last_snapshot() {
+    return ios_cached_snapshot();
 }
 
 bool IOSBackend::tap(ButtonId button) {

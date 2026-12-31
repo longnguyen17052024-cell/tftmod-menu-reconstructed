@@ -106,6 +106,11 @@ struct Snapshot {
     int  round = 0;
     int  stage = 0;
     int  gold = -1;            // -1 when UE5 bridge does not expose gold
+    int  health = -1;          // player HP (ported from updated build's Brain feed)
+    int  level = -1;           // player level, -1 unknown
+    int  rerolls = -1;         // free rerolls (NumRerolls)
+    bool planning = false;     // IsPlanningPhase
+    bool pvp_round = false;    // PvP vs PvE round
     // trait tags per shop slot (index 0..4), empty when unknown
     std::vector<std::string> shop_slot_traits;
     std::string status;

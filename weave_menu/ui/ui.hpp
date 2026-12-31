@@ -54,7 +54,9 @@ namespace ui {
 		{ ICON_FA_HANDS_HOLDING, "Assist", { } },
 		{ ICON_FA_TERMINAL,      "Manual", { } },
 		{ ICON_FA_CROWN,         "Comp",   { } },
+		{ ICON_FA_BRAIN,         "Brain",  { } },
 		{ ICON_FA_PALETTE,       "Skin",   { } },
+		{ ICON_FA_PLAY,          "Media",  { } },
 		{ ICON_FA_SCROLL,        "Log",    { } },
 	};
 	void tab( int num );
